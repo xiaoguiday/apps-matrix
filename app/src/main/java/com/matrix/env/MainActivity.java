@@ -7,7 +7,10 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
+
+import org.json.JSONObject;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -42,8 +45,10 @@ import java.util.Map;
  * region (or a custom region), and save. MatrixModule returns null
  * for apps with no saved profile, so they run unmodified.
  *
- * No recompile is needed: MatrixModule reads the same prefs via
- * XSharedPreferences and the target app only needs a restart.
+ * No recompile is needed: MatrixModule reads the saved matrix from
+ * this app's exported MatrixProvider (ContentResolver.call), and the
+ * target app only needs a restart. The module also reports each load
+ * back through the provider, shown above as "模块状态".
  */
 public class MainActivity extends Activity {
 
@@ -79,6 +84,48 @@ public class MainActivity extends Activity {
         configList = new ArrayList<>(configs.values());
         adapter.notifyDataSetChanged();
         tvEmpty.setVisibility(configList.isEmpty() ? View.VISIBLE : View.GONE);
+        refreshStatus();
+    }
+
+    /**
+     * Show whether the module actually loaded into each configured app.
+     * The module reports every load to MatrixProvider; without this the
+     * user cannot tell "LSPosed scope wrong" from "config wrong".
+     */
+    private void refreshStatus() {
+        TextView tvStatus = findViewById(R.id.tv_status);
+        if (tvStatus == null) return;
+        if (configList.isEmpty()) {
+            tvStatus.setText("模块状态：还没有配置");
+            return;
+        }
+        try {
+            Bundle result = getContentResolver().call(
+                    Uri.parse("content://" + MatrixProvider.AUTHORITY),
+                    MatrixProvider.METHOD_GET_STATUS, null, null);
+            String json = result != null
+                    ? result.getString(MatrixProvider.KEY_STATUS, "{}") : "{}";
+            JSONObject loads = new JSONObject(json == null ? "{}" : json);
+            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                    "HH:mm", java.util.Locale.getDefault());
+            StringBuilder sb = new StringBuilder("模块状态：\n");
+            for (MatrixConfig c : configList) {
+                if (loads.has(c.packageName)) {
+                    JSONObject e = loads.getJSONObject(c.packageName);
+                    sb.append("• ").append(c.label).append("：已加载")
+                            .append(e.optBoolean("has_config", false) ? "，有配置" : "，无配置")
+                            .append("，")
+                            .append(fmt.format(new java.util.Date(e.optLong("time", 0))))
+                            .append("\n");
+                } else {
+                    sb.append("• ").append(c.label)
+                            .append("：还没加载到，检查 LSPosed 里是否启用模块、作用域是否勾上它\n");
+                }
+            }
+            tvStatus.setText(sb.toString().trim());
+        } catch (Exception e) {
+            tvStatus.setText("模块状态：读取失败");
+        }
     }
 
     private void saveAndReload() {

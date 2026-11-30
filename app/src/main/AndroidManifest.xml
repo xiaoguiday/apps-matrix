@@ -29,9 +29,12 @@
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
+        <!-- NOTE: no xposedscope on purpose. The original project declared
+             xposedscope=["android"], which in LSPosed is a whitelist:
+             the module could only load into the system_server process
+             and NEVER into TikTok or any target app, so no config could
+             ever take effect. Without this meta-data LSPosed lets the
+             user tick any installed app as the scope. -->
 
         <!-- Cross-process config channel: the module runs in the target
              app's process and reads the saved matrix through this

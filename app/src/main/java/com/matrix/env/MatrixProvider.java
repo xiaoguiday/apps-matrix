@@ -29,6 +29,14 @@ public class MatrixProvider extends ContentProvider {
     public static final String AUTHORITY = "com.matrix.env.provider";
     public static final String METHOD_GET_MATRIX = "getMatrix";
     public static final String KEY_MATRIX_JSON = "matrix_json";
+    // Module load reporting: the module (running in a target app's
+    // process) reports each load so the UI can show whether it actually
+    // got into that app — the only way to tell "scope wrong" apart from
+    // "config wrong" without reading LSPosed logs.
+    public static final String METHOD_REPORT_LOADED = "reportLoaded";
+    public static final String METHOD_GET_STATUS = "getStatus";
+    public static final String KEY_STATUS = "status";
+    public static final String KEY_LAST_LOADED = "last_loaded";
 
     @Override
     public boolean onCreate() {
@@ -47,6 +55,33 @@ public class MatrixProvider extends ContentProvider {
                 out.putString(KEY_MATRIX_JSON, json == null ? "" : json);
             } catch (Throwable ignored) {
                 out.putString(KEY_MATRIX_JSON, "");
+            }
+            return out;
+        }
+        if (METHOD_REPORT_LOADED.equals(method)) {
+            try {
+                Context ctx = getContext();
+                SharedPreferences prefs = ctx.getSharedPreferences(
+                        ConfigStore.PREFS_NAME, Context.MODE_PRIVATE);
+                org.json.JSONObject loads = new org.json.JSONObject(
+                        prefs.getString(KEY_LAST_LOADED, "{}"));
+                org.json.JSONObject entry = new org.json.JSONObject();
+                entry.put("time", System.currentTimeMillis());
+                entry.put("has_config", extras != null && extras.getBoolean("has_config", false));
+                loads.put(arg == null ? "" : arg, entry);
+                prefs.edit().putString(KEY_LAST_LOADED, loads.toString()).apply();
+            } catch (Throwable ignored) {}
+            return new Bundle();
+        }
+        if (METHOD_GET_STATUS.equals(method)) {
+            Bundle out = new Bundle();
+            try {
+                Context ctx = getContext();
+                SharedPreferences prefs = ctx.getSharedPreferences(
+                        ConfigStore.PREFS_NAME, Context.MODE_PRIVATE);
+                out.putString(KEY_STATUS, prefs.getString(KEY_LAST_LOADED, "{}"));
+            } catch (Throwable ignored) {
+                out.putString(KEY_STATUS, "{}");
             }
             return out;
         }

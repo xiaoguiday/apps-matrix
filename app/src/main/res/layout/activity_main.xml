@@ -19,6 +19,14 @@
         android:text="先在 LSPosed 里启用本模块并勾选目标 App。新安装的 App 没有默认配置，不会自动伪装，必须在这里选地区并保存，重启目标 App 后才生效。"
         android:textSize="13sp" />
 
+    <TextView
+        android:id="@+id/tv_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="模块状态：未知"
+        android:textSize="13sp" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

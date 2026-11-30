@@ -27,6 +27,9 @@ public class MatrixModule implements IXposedHookLoadPackage {
         XposedBridge.log(TAG + ": handleLoadPackage called for " + lpparam.packageName);
         // Load config
         JSONObject matrix = loadMatrixFor(lpparam.packageName);
+        // Report every load (even without a config) so the UI can show
+        // whether the module actually got into this app's process.
+        reportLoaded(lpparam.packageName, matrix != null);
         if (matrix == null) {
             XposedBridge.log(TAG + ": no matrix for " + lpparam.packageName + ", skipping");
             return;
@@ -48,6 +51,13 @@ public class MatrixModule implements IXposedHookLoadPackage {
         // Hook TimeZone
         hookTimeZone(lpparam, matrix);
 
+        // Hook Resources / LocaleList: apps (TikTok included) read their
+        // UI language from Resources.getConfiguration(), NOT from
+        // Locale.getDefault(). Without these hooks the language never
+        // visibly changes even when the config is delivered.
+        hookResources(lpparam, matrix);
+        hookLocaleList(lpparam, matrix);
+
         XposedBridge.log(TAG + ": all hooks installed for " + lpparam.packageName);
     }
 
@@ -60,10 +70,30 @@ public class MatrixModule implements IXposedHookLoadPackage {
         try {
             Class<?> at = Class.forName("android.app.ActivityThread");
             java.lang.reflect.Method m = at.getMethod("currentApplication");
-            return (Context) m.invoke(null);
-        } catch (Throwable ignored) {
-            return null;
-        }
+            Context app = (Context) m.invoke(null);
+            if (app != null) return app;
+            // Fallback: ActivityThread.currentActivityThread().getApplication()
+            java.lang.reflect.Method m2 = at.getMethod("currentActivityThread");
+            Object thread = m2.invoke(null);
+            if (thread != null) {
+                java.lang.reflect.Method m3 = thread.getClass().getMethod("getApplication");
+                return (Context) m3.invoke(thread);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /** Tell the UI (via MatrixProvider) that this module loaded into a process. */
+    private void reportLoaded(String packageName, boolean hasConfig) {
+        try {
+            Context appCtx = currentApplication();
+            if (appCtx == null) return;
+            Bundle extras = new Bundle();
+            extras.putBoolean("has_config", hasConfig);
+            appCtx.getContentResolver().call(
+                    Uri.parse("content://" + MatrixProvider.AUTHORITY),
+                    MatrixProvider.METHOD_REPORT_LOADED, packageName, extras);
+        } catch (Throwable ignored) {}
     }
 
     private JSONObject loadMatrixFor(String packageName) {
@@ -204,6 +234,63 @@ public class MatrixModule implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + ": hooked Locale -> " + spoofed);
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": locale hook fail: " + t.getMessage());
+        }
+    }
+
+    private void hookResources(XC_LoadPackage.LoadPackageParam lpparam, final JSONObject matrix) {
+        try {
+            final String lang = matrix.getString("locale_language");
+            final String country = matrix.getString("locale_country");
+            final Locale spoofed = new Locale(lang, country);
+
+            XposedHelpers.findAndHookMethod(
+                "android.content.res.Resources",
+                lpparam.classLoader,
+                "getConfiguration",
+                new XC_MethodHook() {
+                    @Override
+                    public void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            android.content.res.Configuration cfg =
+                                    (android.content.res.Configuration) param.getResult();
+                            if (cfg != null) {
+                                // Return a copy, never mutate the shared object.
+                                android.content.res.Configuration copy =
+                                        new android.content.res.Configuration(cfg);
+                                copy.setLocale(spoofed);
+                                param.setResult(copy);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            );
+            XposedBridge.log(TAG + ": hooked Resources.getConfiguration -> " + spoofed);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": resources hook fail: " + t.getMessage());
+        }
+    }
+
+    private void hookLocaleList(XC_LoadPackage.LoadPackageParam lpparam, final JSONObject matrix) {
+        try {
+            final String lang = matrix.getString("locale_language");
+            final String country = matrix.getString("locale_country");
+            final android.os.LocaleList spoofedList =
+                    new android.os.LocaleList(new Locale(lang, country));
+
+            XposedHelpers.findAndHookMethod(
+                "android.os.LocaleList",
+                lpparam.classLoader,
+                "getDefault",
+                new XC_MethodHook() {
+                    @Override
+                    public void afterHookedMethod(MethodHookParam param) {
+                        param.setResult(spoofedList);
+                    }
+                }
+            );
+            XposedBridge.log(TAG + ": hooked LocaleList.getDefault");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": localelist hook fail: " + t.getMessage());
         }
     }
 
