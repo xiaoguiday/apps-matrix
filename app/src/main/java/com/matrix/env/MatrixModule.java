@@ -12,7 +12,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 
-import de.robv.android.xposed.AndroidAppHelper;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XSharedPreferences;
@@ -52,6 +51,21 @@ public class MatrixModule implements IXposedHookLoadPackage {
         XposedBridge.log(TAG + ": all hooks installed for " + lpparam.packageName);
     }
 
+    /**
+     * The Application of the process this module is running in.
+     * (AndroidAppHelper is not in Xposed API 82, so use reflection on
+     * ActivityThread instead — the standard way in Xposed modules.)
+     */
+    private static Context currentApplication() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            java.lang.reflect.Method m = at.getMethod("currentApplication");
+            return (Context) m.invoke(null);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private JSONObject loadMatrixFor(String packageName) {
         // 1. ContentProvider first (authoritative): the module runs in
         // the target app's process, so it asks this app's exported
@@ -60,7 +74,7 @@ public class MatrixModule implements IXposedHookLoadPackage {
         // is authoritative: a package missing from it means
         // "no spoofing", so return null.
         try {
-            Context appCtx = AndroidAppHelper.currentApplication();
+            Context appCtx = currentApplication();
             if (appCtx != null) {
                 Bundle result = appCtx.getContentResolver().call(
                         Uri.parse("content://" + MatrixProvider.AUTHORITY),
