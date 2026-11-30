@@ -239,10 +239,17 @@ public class MatrixModule extends XposedModule {
         // own APK. It is empty ({}) by the user's requirement, so it
         // normally finds nothing.
         try {
-            java.io.InputStream is = getClass().getClassLoader().getResourceAsStream("assets/matrix.json");
+            // assets/ lives in the APK's zip, NOT on the ClassLoader
+            // classpath. getResourceAsStream("assets/matrix.json")
+            // always returns null on Android. Read it straight from
+            // the module APK path supplied by the framework instead.
+            String apk = getModuleApplicationInfo().sourceDir;
+            java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk);
+            java.util.zip.ZipEntry entry = zip.getEntry("assets/matrix.json");
+            java.io.InputStream is = (entry == null) ? null : zip.getInputStream(entry);
             if (is == null) {
                 diag.append("assets:missing;");
-                log(Log.WARN, TAG, "matrix.json not found in classloader resources");
+                log(Log.WARN, TAG, "matrix.json not found in module APK");
             } else {
                 java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
                 byte[] tmp = new byte[1024];
@@ -251,6 +258,7 @@ public class MatrixModule extends XposedModule {
                     baos.write(tmp, 0, len);
                 }
                 is.close();
+                zip.close();
                 byte[] buf = baos.toByteArray();
 
                 JSONObject root = new JSONObject(new String(buf, "UTF-8"));

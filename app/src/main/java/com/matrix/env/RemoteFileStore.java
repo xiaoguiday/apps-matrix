@@ -4,8 +4,6 @@ import android.content.Context;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
-import java.io.OutputStream;
-
 import io.github.libxposed.service.XposedService;
 
 /**
@@ -48,10 +46,21 @@ public class RemoteFileStore {
         try {
             ParcelFileDescriptor pfd = service.openRemoteFile(FILE_NAME);
             if (pfd == null) return;
-            OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pfd);
-            out.write(json.getBytes("UTF-8"));
-            out.flush();
-            out.close();
+            // AutoCloseOutputStream extends FileOutputStream, so we can
+            // reach the underlying channel. TRUNCATE FIRST: the daemon
+            // opens remote files for read-write without truncating, so
+            // writing a shorter JSON over a longer one leaves trailing
+            // garbage and the module's new JSONObject(json) throws ->
+            // "app cannot read config". Always start from byte 0.
+            ParcelFileDescriptor.AutoCloseOutputStream out =
+                    new ParcelFileDescriptor.AutoCloseOutputStream(pfd);
+            try {
+                out.getChannel().truncate(0);
+                out.write(json.getBytes("UTF-8"));
+                out.flush();
+            } finally {
+                out.close();
+            }
         } catch (Throwable t) {
             Log.w(TAG, "remote file write failed: " + t.getMessage());
         }
