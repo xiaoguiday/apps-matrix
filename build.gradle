@@ -2,6 +2,9 @@ buildscript {
     repositories {
         google()
         mavenCentral()
+        // Xposed API 82 was removed from Maven Central / Google.
+        // The official Xposed repo still hosts de.robv.android.xposed:api:82.
+        maven { url 'https://api.xposed.info/' }
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:8.2.2'
@@ -12,5 +15,6 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        maven { url 'https://api.xposed.info/' }
     }
 }
