@@ -59,10 +59,12 @@ import java.util.Map;
  * No recompile is needed: MatrixModule reads the saved matrix from
  * the framework's Remote Preferences (mirrored from this app on
  * every save), and the target app only needs a restart. The home
- * screen shows only the most recent load of any package (the proof
- * the module is running) plus the config channel (远程偏好 / 本地);
- * the per-app load lines were removed because the report channel can
- * be blocked while the module works.
+ * screen shows explicit success/failure verdicts for the config
+ * delivery, the framework channel and the LSPosed scope (see
+ * ModuleStatus). It deliberately does NOT claim to know whether the
+ * module loaded into the target app: that reverse channel is blocked
+ * by Android 11+ package visibility and has no official replacement
+ * in API 101.
  */
 public class MainActivity extends Activity {
 
@@ -107,7 +109,13 @@ public class MainActivity extends Activity {
         // coming back to the app, so a service that connected while
         // the app was in the background shows up.
         refreshStatus();
-        new Thread(() -> RemotePrefStore.syncFromLocal(MainActivity.this)).start();
+        new Thread(() -> {
+            RemotePrefStore.syncFromLocal(MainActivity.this);
+            // The sync records its own success/failure; refresh the
+            // verdict as soon as it finishes instead of waiting for
+            // the delayed refresh.
+            runOnUiThread(this::refreshStatus);
+        }).start();
     }
 
     private void reload() {
@@ -119,13 +127,27 @@ public class MainActivity extends Activity {
         // Mirror the current matrix into Remote Preferences so the
         // module can read it. Runs off the UI thread; a no-op until
         // the service connects.
-        new Thread(() -> RemotePrefStore.syncFromLocal(MainActivity.this)).start();
+        new Thread(() -> {
+            RemotePrefStore.syncFromLocal(MainActivity.this);
+            // The sync records its own success/failure; refresh the
+            // verdict as soon as it finishes instead of waiting for
+            // the delayed refresh.
+            runOnUiThread(this::refreshStatus);
+        }).start();
     }
 
     /**
-     * Show whether the module actually loaded into each configured app.
-     * The module reports every load to MatrixProvider; without this the
-     * user cannot tell "LSPosed scope wrong" from "config wrong".
+     * Home-screen status: explicit success/failure verdicts for
+     * everything the UI can actually prove (see ModuleStatus).
+     *
+     * The old "最近一次加载" line came from a ContentProvider report
+     * sent by the module inside the TARGET app's process. Android 11+
+     * package visibility blocks that reverse channel (proved for
+     * TikTok), so it always showed "暂无记录" even while the spoofing
+     * was working — a misleading failure signal. There is no usable
+     * reverse channel in libxposed API 101, so we no longer pretend
+     * to know whether the module loaded; we show the verdicts we can
+     * prove and tell the user exactly how to confirm the rest.
      */
     private void refreshStatus() {
         TextView tvStatus = findViewById(R.id.tv_status);
@@ -134,46 +156,7 @@ public class MainActivity extends Activity {
             tvStatus.setText("模块状态：还没有配置");
             return;
         }
-        // Only the most recent load of ANY package is shown. The
-        // per-app lines were removed (the report channel can be
-        // blocked while the module works), but this line stays: it is
-        // the proof the module is running at all.
-        StringBuilder sb = new StringBuilder("模块状态：\n");
-        try {
-            Bundle result = getContentResolver().call(
-                    Uri.parse("content://" + MatrixProvider.AUTHORITY),
-                    MatrixProvider.METHOD_GET_STATUS, null, null);
-            String json = result != null
-                    ? result.getString(MatrixProvider.KEY_STATUS, "{}") : "{}";
-            JSONObject loads = new JSONObject(json == null ? "{}" : json);
-            String newestPkg = null;
-            long newestTime = 0;
-            java.util.Iterator<String> keys = loads.keys();
-            while (keys.hasNext()) {
-                String pkg = keys.next();
-                long t = loads.getJSONObject(pkg).optLong("time", 0);
-                if (t > newestTime) {
-                    newestTime = t;
-                    newestPkg = pkg;
-                }
-            }
-            if (newestPkg != null) {
-                java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
-                        "HH:mm", java.util.Locale.getDefault());
-                sb.append("最近一次加载：").append(newestPkg).append("，")
-                        .append(fmt.format(new java.util.Date(newestTime)))
-                        .append("\n");
-            } else {
-                sb.append("最近一次加载：暂无记录\n");
-            }
-        } catch (Exception e) {
-            sb.append("最近一次加载：读取失败\n");
-        }
-        sb.append("配置通道：")
-                .append(RemotePrefStore.isAvailable()
-                        ? "远程偏好（LSPosed）"
-                        : "本地（服务未连接）");
-        tvStatus.setText(sb.toString().trim());
+        tvStatus.setText(ModuleStatus.build(this, new ArrayList<>(configs.keySet())));
     }
 
     private void saveAndReload() {

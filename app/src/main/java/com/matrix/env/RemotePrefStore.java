@@ -43,18 +43,37 @@ public class RemotePrefStore {
     }
 
     /** Mirror the whole matrix JSON into daemon-side remote preferences. */
-    public static void putMatrix(Context ctx, String json) {
+    public static boolean putMatrix(Context ctx, String json) {
         XposedService service = App.service;
-        if (service == null || json == null) return;
+        if (service == null || json == null) {
+            // A failed delivery must be visible on the home screen —
+            // silently skipping it is what made the old status useless.
+            ModuleStatus.recordSync(ctx, false, "服务未连接", 0);
+            return false;
+        }
         try {
             SharedPreferences prefs = service.getRemotePreferences(GROUP);
             // commit() (not apply()): the write must be durable before
             // the target app is restarted.
-            prefs.edit().putString(KEY_JSON, json).commit();
+            boolean ok = prefs.edit().putString(KEY_JSON, json).commit();
+            ModuleStatus.recordSync(ctx, ok,
+                    ok ? null : "commit 返回 false", countPackages(json));
+            return ok;
         } catch (Throwable t) {
             // ServiceException / UnsupportedOperationException on older
             // frameworks without remote capability — keep the app usable.
             Log.w(TAG, "remote prefs write failed: " + t.getMessage());
+            ModuleStatus.recordSync(ctx, false,
+                    t.getClass().getSimpleName() + ": " + t.getMessage(), 0);
+            return false;
+        }
+    }
+
+    private static int countPackages(String json) {
+        try {
+            return new org.json.JSONObject(json).length();
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 

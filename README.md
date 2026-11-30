@@ -76,6 +76,8 @@ AppsMatrix **按进程 Hook**，每个 App 只看到你喂给它的身份，其�
 
 两个分支的 CI 都会各自产出 `app-debug.apk`（artifact 名带分支名）。配置都在 App 界面里改，改完重启目标 App 生效，不需要重新编译。
 
+**关于首页「模块状态」**：早期版本会显示「最近一次加载」，但它依赖目标 App 进程通过 ContentProvider 反向回报，而 Android 11+ 包可见性会挡住这条通道（TikTok 上已证实），于是永远显示「暂无记录」——即使模块已加载、伪装已生效。libxposed API 101 没有可用的反向通道（模块侧远程配置只读），所以这个功能已被移除。现在首页只显示 UI 能自证的结论，每項都带明确的成功/失败判定：配置下发结果（含时间、应用数）、框架通道与 remote 能力、LSPosed 作用域是否勾选完整。至于「模块是否真的加载进目标 App」，请看 LSPosed 模块日志：成功是 `LOAD OK` / `HOOKS OK`，失败是 `LOAD FAIL`（都带包名、配置来源和 diag），也可以直接看目标 App 的表现。
+
 LSPosed 2.2.0 起会对使用 New XSharedPreferences（`xposedsharedprefs` + `MODE_WORLD_READABLE`）的模块告警，并计划 2.3.0 移除。这两个分支都**不使用**该机制。
 
 ## 已知局限
