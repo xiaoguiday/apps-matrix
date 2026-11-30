@@ -294,6 +294,10 @@ public class MatrixModule extends XposedModule {
     // default (i.e. one the app deliberately overrode).
     private static volatile Locale deviceLocale = null;
     private volatile boolean resourcesApplied = false;
+    // Lets applyAppLocale() read the REAL application locales instead
+    // of the spoofed value our own getApplicationLocales() hook returns.
+    private static final ThreadLocal<Boolean> bypassAppLocales =
+            new ThreadLocal<>();
 
     private static Locale spoofedLocale(JSONObject matrix) throws Exception {
         return new Locale(matrix.getString("locale_language"),
@@ -446,6 +450,9 @@ public class MatrixModule extends XposedModule {
                 if (!m.getName().equals("getApplicationLocales")) continue;
                 if (m.getReturnType() != android.os.LocaleList.class) continue;
                 hook(m).intercept(chain -> {
+                    if (Boolean.TRUE.equals(bypassAppLocales.get())) {
+                        return chain.proceed();
+                    }
                     try {
                         Object real = chain.proceed();
                         if (real instanceof android.os.LocaleList
@@ -463,11 +470,52 @@ public class MatrixModule extends XposedModule {
         }
     }
 
+    /**
+     * The only channel PROVEN on-device to switch this app's fixed UI
+     * strings: Android 13+ per-app locales. Setting it from inside the
+     * target process makes the module self-contained — no adb, no root,
+     * no manual per-app setting — and it persists across restarts.
+     * We write ONLY when nothing was set explicitly, so a language the
+     * user or the app itself chose keeps priority.
+     */
+    private void applyAppLocale(Context ctx, Locale spoofed,
+                                android.os.LocaleList list) {
+        try {
+            Object lm = ctx.getSystemService("locale");
+            if (lm == null) {
+                log(Log.WARN, TAG, "APP LOCALE FAIL: no LocaleManager");
+                return;
+            }
+            Class<?> k = lm.getClass();
+            Object real;
+            bypassAppLocales.set(Boolean.TRUE);
+            try {
+                real = k.getMethod("getApplicationLocales").invoke(lm);
+            } finally {
+                bypassAppLocales.remove();
+            }
+            if (real instanceof android.os.LocaleList
+                    && !((android.os.LocaleList) real).isEmpty()) {
+                log(Log.INFO, TAG, "APP LOCALE KEEP (explicit): " + real);
+                return;
+            }
+            k.getMethod("setApplicationLocales", android.os.LocaleList.class)
+                    .invoke(lm, list);
+            log(Log.INFO, TAG, "APP LOCALE SET -> " + spoofed);
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "APP LOCALE FAIL: " + t);
+        }
+    }
+
     /** Push the spoofed Configuration down into AssetManager once. */
     private void applyToResources(Context ctx, Locale spoofed,
                                   android.os.LocaleList list) {
         if (ctx == null || resourcesApplied) return;
         try {
+            // Do this FIRST: system_server will push an override
+            // Configuration back into the process, which is what the
+            // FBT/Bloks string tables actually read.
+            applyAppLocale(ctx, spoofed, list);
             android.content.res.Resources res = ctx.getResources();
             if (res == null) return;
             android.content.res.Configuration cfg =
