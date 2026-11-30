@@ -17,8 +17,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # ubuntu-latest already ships an Android SDK (ANDROID_HOME is set
+      # by the runner). The setup-android action failed on the first run,
+      # so rely on the preinstalled SDK instead.
+      - name: Check preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls "$ANDROID_HOME/platforms" | head -20
+          ls "$ANDROID_HOME/build-tools" | head -20
 
       - name: Set up Gradle 8.5
         uses: gradle/actions/setup-gradle@v3
