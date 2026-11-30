@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <EditText android:id="@+id/et_package" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="包名，如 com.zhiliaoapp.musically" android:inputType="text" />
+        <EditText android:id="@+id/et_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="备注名，如 TikTok" android:inputType="text" />
+        <EditText android:id="@+id/et_sim_operator" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SIM 运营商代码，如 310260" android:inputType="number" />
+        <EditText android:id="@+id/et_sim_operator_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SIM 运营商名，如 T-Mobile" android:inputType="text" />
+        <EditText android:id="@+id/et_sim_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SIM 国家，如 us" android:inputType="text" />
+        <EditText android:id="@+id/et_network_operator" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="网络运营商代码，如 310260" android:inputType="number" />
+        <EditText android:id="@+id/et_network_operator_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="网络运营商名，如 T-Mobile" android:inputType="text" />
+        <EditText android:id="@+id/et_network_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="网络国家，如 us" android:inputType="text" />
+        <EditText android:id="@+id/et_locale_language" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="语言，如 en" android:inputType="text" />
+        <EditText android:id="@+id/et_locale_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="语言国家，如 US" android:inputType="text" />
+        <EditText android:id="@+id/et_timezone" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="时区，如 America/New_York" android:inputType="text" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="提示：运营商、语言、时区要来自同一地区，否则容易穿帮。选 App 时用地区预设可一键填好。"
+            android:textSize="12sp" />
+
+    </LinearLayout>
+</ScrollView>

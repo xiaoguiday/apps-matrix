@@ -10,6 +10,7 @@ import java.util.TimeZone;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
@@ -47,6 +48,27 @@ public class MatrixModule implements IXposedHookLoadPackage {
     }
 
     private JSONObject loadMatrixFor(String packageName) {
+        // 1. UI-saved config first: MainActivity writes the whole matrix
+        // as JSON into SharedPreferences ("matrix_prefs" / "matrix_json").
+        // XSharedPreferences lets this module process read it.
+        // If the UI has saved anything, it is authoritative: a package
+        // missing from it means "no spoofing", so return null.
+        try {
+            XSharedPreferences prefs = new XSharedPreferences("com.matrix.env", "matrix_prefs");
+            prefs.reload();
+            String json = prefs.getString("matrix_json", null);
+            if (json != null && json.length() > 0) {
+                JSONObject root = new JSONObject(json);
+                if (root.has(packageName)) {
+                    return root.getJSONObject(packageName);
+                }
+                return null;
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": XSharedPreferences read failed: " + t.getMessage());
+        }
+
+        // 2. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
         try {
             // Read from module's own APK assets via classloader
             java.io.InputStream is = getClass().getClassLoader().getResourceAsStream("assets/matrix.json");
