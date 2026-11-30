@@ -56,10 +56,13 @@ import java.util.Map;
  * region (or a custom region), and save. MatrixModule returns null
  * for apps with no saved profile, so they run unmodified.
  *
- * No recompile is needed: MatrixModule reads the saved matrix from
- * this app's exported MatrixProvider (ContentResolver.call), and the
- * target app only needs a restart. The module also reports each load
- * back through the provider, shown above as "模块状态".
+ * No recompile is needed: MatrixModule reads the saved matrix via
+ * LSPosed's XSharedPreferences (shared mode) or this app's exported
+ * MatrixProvider, and the target app only needs a restart. The home
+ * screen only shows the config channel (shared / private mode); the
+ * per-app load report was removed because the report channel can be
+ * blocked by package visibility and it wrongly said "not loaded"
+ * while the module was working.
  */
 public class MainActivity extends Activity {
 
@@ -110,72 +113,18 @@ public class MainActivity extends Activity {
             tvStatus.setText("模块状态：还没有配置");
             return;
         }
-        try {
-            Bundle result = getContentResolver().call(
-                    Uri.parse("content://" + MatrixProvider.AUTHORITY),
-                    MatrixProvider.METHOD_GET_STATUS, null, null);
-            String json = result != null
-                    ? result.getString(MatrixProvider.KEY_STATUS, "{}") : "{}";
-            JSONObject loads = new JSONObject(json == null ? "{}" : json);
-            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
-                    "HH:mm", java.util.Locale.getDefault());
-            StringBuilder sb = new StringBuilder("模块状态：\n");
-            // Most recent load of ANY package, computed first: if the
-            // module is running at all (e.g. it reported from webview)
-            // but not from this package, say so instead of implying
-            // the module is absent.
-            String newestPkg = null;
-            long newestTime = 0;
-            java.util.Iterator<String> keys = loads.keys();
-            while (keys.hasNext()) {
-                String pkg = keys.next();
-                long t = loads.getJSONObject(pkg).optLong("time", 0);
-                if (t > newestTime) {
-                    newestTime = t;
-                    newestPkg = pkg;
-                }
-            }
-            for (MatrixConfig c : configList) {
-                if (loads.has(c.packageName)) {
-                    JSONObject e = loads.getJSONObject(c.packageName);
-                    sb.append("• ").append(c.label).append("：已加载")
-                            .append(e.optBoolean("has_config", false) ? "，有配置" : "，无配置")
-                            .append("，来源 ").append(e.optString("source", "none"))
-                            .append("，")
-                            .append(fmt.format(new java.util.Date(e.optLong("time", 0))))
-                            .append("\n");
-                    String diag = e.optString("diag", "");
-                    if (!diag.isEmpty()) {
-                        sb.append("  诊断：").append(diag).append("\n");
-                    }
-                } else {
-                    // No report arrived for THIS package. The report
-                    // travels over the provider, which Android 11+
-                    // package visibility can block — so "no report"
-                    // does NOT prove the module is absent. Verify by
-                    // visible effect instead.
-                    sb.append("• ").append(c.label)
-                            .append("：未收到加载回传")
-                            .append(newestPkg != null ? "（模块正在运行）" : "")
-                            .append("，请直接看 TikTok 界面语言是否已变\n");
-                }
-            }
-            // Most recent load of ANY package: if the module only ever
-            // loads into e.g. "android", this line shows it — proving
-            // the module runs but the target app is not in its scope.
-            if (newestPkg != null) {
-                sb.append("最近一次加载：").append(newestPkg).append("，")
-                        .append(fmt.format(new java.util.Date(newestTime)))
-                        .append("\n");
-            }
-            sb.append("配置通道：")
-                    .append(ConfigStore.isSharedMode()
-                            ? "共享模式（LSPosed 可读）"
-                            : "私有模式（LSPosed 可能读不到）");
-            tvStatus.setText(sb.toString().trim());
-        } catch (Exception e) {
-            tvStatus.setText("模块状态：读取失败");
-        }
+        // The per-app load report is gone on purpose: the report
+        // travels over the provider, which Android 11+ package
+        // visibility can block, so it said "未收到加载回传" even when
+        // the module was working — and the text even named TikTok for
+        // every app. As long as the module works, nothing more needs
+        // to be shown here. The channel line is the real signal:
+        // shared mode means LSPosed can read the config.
+        ConfigStore.prefs(this); // make sure isSharedMode() is current
+        tvStatus.setText("模块状态：\n配置通道："
+                + (ConfigStore.isSharedMode()
+                        ? "共享模式（LSPosed 可读）"
+                        : "私有模式（LSPosed 可能读不到）"));
     }
 
     private void saveAndReload() {
