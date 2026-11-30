@@ -59,10 +59,10 @@ import java.util.Map;
  * No recompile is needed: MatrixModule reads the saved matrix via
  * LSPosed's XSharedPreferences (shared mode) or this app's exported
  * MatrixProvider, and the target app only needs a restart. The home
- * screen only shows the config channel (shared / private mode); the
- * per-app load report was removed because the report channel can be
- * blocked by package visibility and it wrongly said "not loaded"
- * while the module was working.
+ * screen shows only the most recent load of any package (the proof
+ * the module is running) plus the config channel (shared / private
+ * mode); the per-app load lines were removed because the report
+ * channel can be blocked while the module works.
  */
 public class MainActivity extends Activity {
 
@@ -113,18 +113,47 @@ public class MainActivity extends Activity {
             tvStatus.setText("模块状态：还没有配置");
             return;
         }
-        // The per-app load report is gone on purpose: the report
-        // travels over the provider, which Android 11+ package
-        // visibility can block, so it said "未收到加载回传" even when
-        // the module was working — and the text even named TikTok for
-        // every app. As long as the module works, nothing more needs
-        // to be shown here. The channel line is the real signal:
-        // shared mode means LSPosed can read the config.
+        // Only the most recent load of ANY package is shown. The
+        // per-app lines were removed (the report channel can be
+        // blocked while the module works), but this line stays: it is
+        // the proof the module is running at all.
         ConfigStore.prefs(this); // make sure isSharedMode() is current
-        tvStatus.setText("模块状态：\n配置通道："
-                + (ConfigStore.isSharedMode()
+        StringBuilder sb = new StringBuilder("模块状态：\n");
+        try {
+            Bundle result = getContentResolver().call(
+                    Uri.parse("content://" + MatrixProvider.AUTHORITY),
+                    MatrixProvider.METHOD_GET_STATUS, null, null);
+            String json = result != null
+                    ? result.getString(MatrixProvider.KEY_STATUS, "{}") : "{}";
+            JSONObject loads = new JSONObject(json == null ? "{}" : json);
+            String newestPkg = null;
+            long newestTime = 0;
+            java.util.Iterator<String> keys = loads.keys();
+            while (keys.hasNext()) {
+                String pkg = keys.next();
+                long t = loads.getJSONObject(pkg).optLong("time", 0);
+                if (t > newestTime) {
+                    newestTime = t;
+                    newestPkg = pkg;
+                }
+            }
+            if (newestPkg != null) {
+                java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                        "HH:mm", java.util.Locale.getDefault());
+                sb.append("最近一次加载：").append(newestPkg).append("，")
+                        .append(fmt.format(new java.util.Date(newestTime)))
+                        .append("\n");
+            } else {
+                sb.append("最近一次加载：暂无记录\n");
+            }
+        } catch (Exception e) {
+            sb.append("最近一次加载：读取失败\n");
+        }
+        sb.append("配置通道：")
+                .append(ConfigStore.isSharedMode()
                         ? "共享模式（LSPosed 可读）"
-                        : "私有模式（LSPosed 可能读不到）"));
+                        : "私有模式（LSPosed 可能读不到）");
+        tvStatus.setText(sb.toString().trim());
     }
 
     private void saveAndReload() {
