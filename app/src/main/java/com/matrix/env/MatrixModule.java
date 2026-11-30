@@ -83,10 +83,30 @@ public class MatrixModule implements IXposedHookLoadPackage {
         return null;
     }
 
+    /**
+     * A Context for talking to our provider. Prefer the Application;
+     * if handleLoadPackage runs before it exists, the ActivityThread
+     * system context works just as well for ContentResolver.call().
+     * Without this, a null Application would silently break both the
+     * config fetch and the load report.
+     */
+    private static Context anyContext() {
+        Context app = currentApplication();
+        if (app != null) return app;
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object thread = at.getMethod("currentActivityThread").invoke(null);
+            if (thread != null) {
+                return (Context) thread.getClass().getMethod("getSystemContext").invoke(thread);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     /** Tell the UI (via MatrixProvider) that this module loaded into a process. */
     private void reportLoaded(String packageName, boolean hasConfig) {
         try {
-            Context appCtx = currentApplication();
+            Context appCtx = anyContext();
             if (appCtx == null) return;
             Bundle extras = new Bundle();
             extras.putBoolean("has_config", hasConfig);
@@ -104,7 +124,7 @@ public class MatrixModule implements IXposedHookLoadPackage {
         // is authoritative: a package missing from it means
         // "no spoofing", so return null.
         try {
-            Context appCtx = currentApplication();
+            Context appCtx = anyContext();
             if (appCtx != null) {
                 Bundle result = appCtx.getContentResolver().call(
                         Uri.parse("content://" + MatrixProvider.AUTHORITY),
