@@ -4,6 +4,18 @@
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
 
+    <!-- Needed on Android 11+ (targetSdk 35): without this,
+         getInstalledApplications() returns an empty/filtered list,
+         so the "pick installed app" list shows nothing. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:label="AppsMatrix"
         android:icon="@android:drawable/ic_menu_compass">

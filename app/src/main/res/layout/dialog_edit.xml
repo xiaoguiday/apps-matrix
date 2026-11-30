@@ -9,6 +9,12 @@
         android:orientation="vertical"
         android:padding="16dp">
 
+        <Button
+            android:id="@+id/btn_pick_preset"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="一键选地区预设" />
+
         <EditText android:id="@+id/et_package" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="包名，如 com.zhiliaoapp.musically" android:inputType="text" />
         <EditText android:id="@+id/et_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="备注名，如 TikTok" android:inputType="text" />
         <EditText android:id="@+id/et_sim_operator" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SIM 运营商代码，如 310260" android:inputType="number" />

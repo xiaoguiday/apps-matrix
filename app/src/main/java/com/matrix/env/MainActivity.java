@@ -103,18 +103,49 @@ public class MainActivity extends Activity {
 
     private void showInstalledAppPicker() {
         PackageManager pm = getPackageManager();
-        List<ApplicationInfo> installed = pm.getInstalledApplications(0);
         List<InstalledApp> apps = new ArrayList<>();
-        for (ApplicationInfo info : installed) {
-            // User apps only: skip system apps, skip ourselves.
-            if ((info.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
-            if (info.packageName.equals(getPackageName())) continue;
-            String label = String.valueOf(pm.getApplicationLabel(info));
-            apps.add(new InstalledApp(label, info.packageName));
+        // Primary: all installed apps. Requires QUERY_ALL_PACKAGES on
+        // Android 11+ (declared in the manifest); without it this list
+        // comes back empty, which was the reported bug.
+        try {
+            List<ApplicationInfo> installed = pm.getInstalledApplications(0);
+            for (ApplicationInfo info : installed) {
+                // User apps only, but keep updated system apps (e.g. a
+                // preinstalled app the user updated): skip pure system
+                // apps, skip ourselves.
+                boolean isSystem = (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                boolean isUpdatedSystem = (info.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+                if (isSystem && !isUpdatedSystem) continue;
+                if (info.packageName.equals(getPackageName())) continue;
+                String label = String.valueOf(pm.getApplicationLabel(info));
+                apps.add(new InstalledApp(label, info.packageName));
+            }
+        } catch (Exception ignored) {}
+        // Fallback: if package visibility still returns nothing, list
+        // launchable apps via the MAIN/LAUNCHER intent (covered by the
+        // <queries> element in the manifest).
+        if (apps.isEmpty()) {
+            try {
+                android.content.Intent launcher = new android.content.Intent(
+                        android.content.Intent.ACTION_MAIN);
+                launcher.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+                List<android.content.pm.ResolveInfo> resolved =
+                        pm.queryIntentActivities(launcher, 0);
+                for (android.content.pm.ResolveInfo ri : resolved) {
+                    String pkg = ri.activityInfo.packageName;
+                    if (pkg.equals(getPackageName())) continue;
+                    String label = String.valueOf(ri.loadLabel(pm));
+                    boolean exists = false;
+                    for (InstalledApp a : apps) {
+                        if (a.packageName.equals(pkg)) { exists = true; break; }
+                    }
+                    if (!exists) apps.add(new InstalledApp(label, pkg));
+                }
+            } catch (Exception ignored) {}
         }
         Collections.sort(apps, (a, b) -> a.label.compareToIgnoreCase(b.label));
         if (apps.isEmpty()) {
-            Toast.makeText(this, "没有找到已安装的用户应用", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "没有找到已安装的用户应用：请确认已授予查看已安装应用权限", Toast.LENGTH_LONG).show();
             return;
         }
 
@@ -273,6 +304,36 @@ public class MainActivity extends Activity {
         final EditText etLang = view.findViewById(R.id.et_locale_language);
         final EditText etLocaleCountry = view.findViewById(R.id.et_locale_country);
         final EditText etTz = view.findViewById(R.id.et_timezone);
+
+        // One-click preset inside the manual-add / edit dialog: pick a
+        // region (built-in + custom) and fill all fields at once.
+        // This was missing before, so manual add had no preset entry.
+        Button btnPickPreset = view.findViewById(R.id.btn_pick_preset);
+        if (btnPickPreset != null) {
+            btnPickPreset.setOnClickListener(v -> {
+                final List<RegionPreset> presets = PresetStore.loadAll(this);
+                ArrayAdapter<RegionPreset> presetAdapter = new ArrayAdapter<>(
+                        this, android.R.layout.simple_list_item_1, presets);
+                new AlertDialog.Builder(this)
+                        .setTitle("一键选地区预设")
+                        .setAdapter(presetAdapter, (d2, which) -> {
+                            RegionPreset p = presets.get(which);
+                            etSimOp.setText(p.simOperator);
+                            etSimOpName.setText(p.simOperatorName);
+                            etSimCountry.setText(p.simCountry);
+                            etNetOp.setText(p.networkOperator);
+                            etNetOpName.setText(p.networkOperatorName);
+                            etNetCountry.setText(p.networkCountry);
+                            etLang.setText(p.localeLanguage);
+                            etLocaleCountry.setText(p.localeCountry);
+                            etTz.setText(p.timezone);
+                            Toast.makeText(this, "已填入：" + p.name, Toast.LENGTH_SHORT).show();
+                        })
+                        .setNeutralButton("自定义地区…", (d2, w2) -> showCustomPresetDialog(null, null))
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
+        }
 
         if (existing != null) {
             etPackage.setText(existing.packageName);
