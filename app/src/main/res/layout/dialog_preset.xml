@@ -9,16 +9,35 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <EditText android:id="@+id/et_preset_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="预设名，如 韩国 · SKT · 首尔" android:inputType="text" />
-        <EditText android:id="@+id/et_preset_sim_operator" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SIM 运营商代码，如 45005" android:inputType="number" />
-        <EditText android:id="@+id/et_preset_sim_operator_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SIM 运营商名，如 SKT" android:inputType="text" />
-        <EditText android:id="@+id/et_preset_sim_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SIM 国家，如 kr" android:inputType="text" />
-        <EditText android:id="@+id/et_preset_network_operator" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="网络运营商代码，如 45005" android:inputType="number" />
-        <EditText android:id="@+id/et_preset_network_operator_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="网络运营商名，如 SKT" android:inputType="text" />
-        <EditText android:id="@+id/et_preset_network_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="网络国家，如 kr" android:inputType="text" />
-        <EditText android:id="@+id/et_preset_locale_language" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="语言，如 ko" android:inputType="text" />
-        <EditText android:id="@+id/et_preset_locale_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="语言国家，如 KR" android:inputType="text" />
-        <EditText android:id="@+id/et_preset_timezone" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="时区，如 Asia/Seoul" android:inputType="text" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="预设名" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="韩国 · SKT · 首尔" android:inputType="text" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="SIM 运营商代码" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_sim_operator" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="45005" android:inputType="number" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="SIM 运营商名" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_sim_operator_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SKT" android:inputType="text" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="SIM 国家" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_sim_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="kr" android:inputType="text" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="网络运营商代码" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_network_operator" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="45005" android:inputType="number" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="网络运营商名" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_network_operator_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="SKT" android:inputType="text" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="网络国家" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_network_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="kr" android:inputType="text" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="语言" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_locale_language" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="ko" android:inputType="text" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="语言国家" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_locale_country" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="KR" android:inputType="text" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="时区" android:textStyle="bold" />
+        <EditText android:id="@+id/et_preset_timezone" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Asia/Seoul" android:inputType="text" />
 
         <TextView
             android:layout_width="match_parent"
