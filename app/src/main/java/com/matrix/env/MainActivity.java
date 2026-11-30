@@ -263,17 +263,39 @@ public class MainActivity extends Activity {
     }
 
     private void showManageCustomPresets() {
+        // Bug fix: this used to list ONLY custom presets, so with no
+        // custom preset saved it showed nothing (toast + return).
+        // Now it lists ALL presets: built-in first, then custom.
+        final List<RegionPreset> all = PresetStore.loadAll(this);
         final List<RegionPreset> custom = PresetStore.loadCustom(this);
-        if (custom.isEmpty()) {
-            Toast.makeText(this, "还没有自定义地区，点「自定义地区」新建一个", Toast.LENGTH_SHORT).show();
-            return;
+        final List<String> display = new ArrayList<>();
+        for (RegionPreset p : all) {
+            boolean isCustom = false;
+            for (RegionPreset c : custom) {
+                if (c.name.equals(p.name)) { isCustom = true; break; }
+            }
+            display.add(p.name + (isCustom ? "（自定义，可删）" : "（内置）")
+                    + "\n" + p.simOperatorName + " · "
+                    + p.localeLanguage + "_" + p.localeCountry
+                    + " · " + p.timezone);
         }
-        ArrayAdapter<RegionPreset> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_list_item_1, custom);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_list_item_1, display);
         new AlertDialog.Builder(this)
-                .setTitle("自定义地区（点一个可删除）")
+                .setTitle("地区预设（共 " + all.size() + " 个，点自定义可删除）")
                 .setAdapter(adapter, (dialog, which) -> {
-                    final RegionPreset preset = custom.get(which);
+                    final RegionPreset preset = all.get(which);
+                    boolean isCustom = false;
+                    for (RegionPreset c : custom) {
+                        if (c.name.equals(preset.name)) { isCustom = true; break; }
+                    }
+                    if (!isCustom) {
+                        Toast.makeText(this,
+                                "内置预设不能删除：" + preset.name
+                                        + "（" + preset.summaryForManage() + "）",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     new AlertDialog.Builder(this)
                             .setTitle("删除自定义地区")
                             .setMessage("删除「" + preset.name + "」？已用它生成的 App 配置不受影响。")
@@ -284,7 +306,7 @@ public class MainActivity extends Activity {
                             .setNegativeButton("取消", null)
                             .show();
                 })
-                .setPositiveButton("新建", (dialog, which) -> showCustomPresetDialog(null, null))
+                .setPositiveButton("新建自定义", (dialog, which) -> showCustomPresetDialog(null, null))
                 .setNegativeButton("关闭", null)
                 .show();
     }

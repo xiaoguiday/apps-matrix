@@ -50,6 +50,11 @@ public class RegionPreset {
         return name;
     }
 
+    /** Short summary for the manage-presets list. */
+    public String summaryForManage() {
+        return simOperatorName + " · " + localeLanguage + "_" + localeCountry + " · " + timezone;
+    }
+
     public JSONObject toJson() {
         JSONObject o = new JSONObject();
         try {
