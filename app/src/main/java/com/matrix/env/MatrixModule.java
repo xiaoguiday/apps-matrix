@@ -9,7 +9,10 @@ import android.util.Log;
 import org.json.JSONObject;
 
 import java.lang.reflect.Method;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 
 import io.github.libxposed.api.XposedModule;
@@ -63,6 +66,12 @@ public class MatrixModule extends XposedModule {
         log(Log.INFO, TAG, "LOAD OK pkg=" + packageName
                 + " source=" + lastSource + " [" + lastDiag + "]");
 
+        // Enforce the configured per-app locale at the earliest
+        // target-process entry point. The system_server hook is the
+        // primary path; this is the fallback when the module is not
+        // scoped into system_server.
+        applyAppLocaleEarly(matrix);
+
         // Hook TelephonyManager in this app's process
         hookMethod(cl, "getSimOperator", matrix, "sim_operator");
         hookMethod(cl, "getSimOperatorName", matrix, "sim_operator_name");
@@ -82,6 +91,13 @@ public class MatrixModule extends XposedModule {
         hookAttachBaseContext(cl, matrix);
 
         log(Log.INFO, TAG, "HOOKS OK pkg=" + packageName);
+    }
+
+    @Override
+    public void onSystemServerStarting(
+            XposedModuleInterface.SystemServerStartingParam param) {
+        log(Log.INFO, TAG, "onSystemServerStarting");
+        hookSystemLocaleManager(param.getClassLoader());
     }
 
     /**
@@ -273,6 +289,127 @@ public class MatrixModule extends XposedModule {
         return null;
     }
 
+    // system_server-side locale enforcement. When the module is
+    // scoped into the system framework, LocaleManagerService is made
+    // to answer with the configured per-app locale before a target
+    // process binds, mirroring how a system language change reaches
+    // apps: the process starts under the right Configuration instead
+    // of being corrected after start.
+    private volatile long systemLocaleCacheAtMs = 0;
+    private volatile Map<String, android.os.LocaleList> systemLocaleCache =
+            new HashMap<>();
+
+    private android.os.LocaleList configuredLocaleListForSystem(String packageName) {
+        if (packageName == null) return null;
+        long now = System.currentTimeMillis();
+        if (now - systemLocaleCacheAtMs > 1000) {
+            refreshSystemLocaleCache(now);
+        }
+        return systemLocaleCache.get(packageName);
+    }
+
+    private synchronized void refreshSystemLocaleCache(long now) {
+        if (now - systemLocaleCacheAtMs <= 1000) return;
+        systemLocaleCacheAtMs = now;
+        try {
+            JSONObject root = readRemoteMatrixRoot();
+            if (root == null) return;
+            Map<String, android.os.LocaleList> next = new HashMap<>();
+            Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String pkg = keys.next();
+                JSONObject cfg = root.optJSONObject(pkg);
+                if (cfg == null) continue;
+                String language = cfg.optString("locale_language", "");
+                String country = cfg.optString("locale_country", "");
+                if (language.length() == 0) continue;
+                Locale locale = country.length() == 0
+                        ? new Locale(language)
+                        : new Locale(language, country);
+                next.put(pkg, new android.os.LocaleList(locale));
+            }
+            systemLocaleCache = next;
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "system locale cache refresh fail: " + t.getMessage());
+        }
+    }
+
+    private JSONObject readRemoteMatrixRoot() {
+        try {
+            ParcelFileDescriptor pfd = openRemoteFile(RemoteFileStore.FILE_NAME);
+            if (pfd == null) return null;
+            java.io.InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd);
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            byte[] tmp = new byte[1024];
+            int len;
+            while ((len = in.read(tmp)) != -1) {
+                baos.write(tmp, 0, len);
+            }
+            in.close();
+            String json = new String(baos.toByteArray(), "UTF-8");
+            if (json.length() == 0) return null;
+            return new JSONObject(json);
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "system remote matrix read fail: " + t.getMessage());
+            return null;
+        }
+    }
+
+    private static String firstStringArg(Object[] args) {
+        if (args == null) return null;
+        for (Object arg : args) {
+            if (arg instanceof String) return (String) arg;
+        }
+        return null;
+    }
+
+    private void hookSystemLocaleManager(ClassLoader cl) {
+        try {
+            Class<?> svc = Class.forName(
+                    "com.android.server.locales.LocaleManagerService", true, cl);
+            int n = 0;
+            for (Method m : svc.getDeclaredMethods()) {
+                String name = m.getName();
+                if (name.equals("getApplicationLocales")) {
+                    hook(m).intercept(chain -> {
+                        String pkg = firstStringArg(chain.getArgs());
+                        android.os.LocaleList configured =
+                                configuredLocaleListForSystem(pkg);
+                        if (configured != null) return configured;
+                        return chain.proceed();
+                    });
+                    n++;
+                } else if (name.equals("setApplicationLocales")) {
+                    hook(m).intercept(chain -> {
+                        Object[] args = chain.getArgs();
+                        String pkg = firstStringArg(args);
+                        android.os.LocaleList configured =
+                                configuredLocaleListForSystem(pkg);
+                        if (configured == null || args == null) {
+                            return chain.proceed();
+                        }
+                        Object[] next = args.clone();
+                        boolean changed = false;
+                        for (int i = 0; i < next.length; i++) {
+                            if (next[i] instanceof android.os.LocaleList) {
+                                next[i] = configured;
+                                changed = true;
+                            }
+                        }
+                        if (!changed) return chain.proceed();
+                        log(Log.INFO, TAG, "SYSTEM APP LOCALE SET " + pkg
+                                + " -> " + configured);
+                        return chain.proceed(next);
+                    });
+                    n++;
+                }
+            }
+            log(Log.INFO, TAG, "hooked LocaleManagerService x" + n);
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "system locale hook fail: " + t.getMessage());
+        }
+    }
+
     /** Hook a TelephonyManager getter (no-arg + int-subscriptionId overloads). */
     private void hookMethod(ClassLoader cl, final String methodName,
                             final JSONObject matrix, final String configKey) {
@@ -311,9 +448,35 @@ public class MatrixModule extends XposedModule {
      * Configuration. In-process locale getters and resource rewrites do
      * not reach them (verified on Android 17 / Meta FBT strings).
      *
-     * Set once, only when nothing was selected explicitly: a language
-     * chosen by the user or the app itself keeps priority.
+     * The module config is the source of truth. The system_server
+     * hook normally makes the process bind under the configured
+     * locale; this target-process path is the fallback and therefore
+     * updates the per-app locale whenever it differs from the
+     * config. The previous "only when empty" rule deadlocked after
+     * the module's own first write.
      */
+    private void applyAppLocaleEarly(JSONObject matrix) {
+        try {
+            Context ctx = anyContext();
+            if (ctx == null) {
+                log(Log.WARN, TAG, "APP LOCALE EARLY SKIP: no context");
+                return;
+            }
+            Locale spoofed = spoofedLocale(matrix);
+            applyAppLocale(ctx, spoofed, new android.os.LocaleList(spoofed));
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "APP LOCALE EARLY FAIL: " + t);
+        }
+    }
+
+    private static boolean sameLocale(android.os.LocaleList real, Locale spoofed) {
+        if (real == null || real.isEmpty()) return false;
+        Locale current = real.get(0);
+        if (current == null) return false;
+        return current.getLanguage().equalsIgnoreCase(spoofed.getLanguage())
+                && current.getCountry().equalsIgnoreCase(spoofed.getCountry());
+    }
+
     private void applyAppLocale(Context ctx, Locale spoofed,
                                 android.os.LocaleList list) {
         if (appLocaleApplied) return;
@@ -326,15 +489,17 @@ public class MatrixModule extends XposedModule {
             Class<?> k = lm.getClass();
             Object real = k.getMethod("getApplicationLocales").invoke(lm);
             if (real instanceof android.os.LocaleList
-                    && !((android.os.LocaleList) real).isEmpty()) {
+                    && sameLocale((android.os.LocaleList) real, spoofed)) {
                 appLocaleApplied = true;
-                log(Log.INFO, TAG, "APP LOCALE KEEP (explicit): " + real);
+                log(Log.INFO, TAG, "APP LOCALE KEEP (already set): " + real);
                 return;
             }
+            String currentTags = (real instanceof android.os.LocaleList)
+                    ? ((android.os.LocaleList) real).toLanguageTags() : "";
             k.getMethod("setApplicationLocales", android.os.LocaleList.class)
                     .invoke(lm, list);
             appLocaleApplied = true;
-            log(Log.INFO, TAG, "APP LOCALE SET -> " + spoofed);
+            log(Log.INFO, TAG, "APP LOCALE SET " + currentTags + " -> " + spoofed);
         } catch (Throwable t) {
             log(Log.WARN, TAG, "APP LOCALE FAIL: " + t);
         }

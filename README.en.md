@@ -23,7 +23,7 @@ AppsMatrix hooks APIs **per-process** — each app sees only the identity you as
 
 1. Download APK from [**Releases**](../../releases/latest)
 2. Install: `adb install -r apps-matrix.apk`
-3. **LSPosed Manager** → enable **AppsMatrix** → check target apps
+3. **LSPosed Manager** → enable **AppsMatrix** → check **System Framework** and target apps
 4. Reboot
 
 Done. Each target app now lives in its Matrix.

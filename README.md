@@ -23,7 +23,7 @@ AppsMatrix **按进程 Hook**，每个 App 只看到你喂给它的身份，其�
 
 1. 去 [**Releases**](../../releases/latest) 下 APK
 2. 装上：`adb install -r apps-matrix.apk`
-3. **LSPosed 管理器** → 启用 **AppsMatrix** → 勾上要伪装的 App
+3. **LSPosed 管理器** → 启用 **AppsMatrix** → 勾上**系统框架**和要伪装的 App
 4. 重启
 
 完事。打开 App 就已经活在 Matrix 里了。
@@ -87,18 +87,18 @@ LSPosed 2.2.0 起会对使用 New XSharedPreferences（`xposedsharedprefs` + `MO
 | 文案来源 | 由什么决定 | 模块做法 |
 | --- | --- | --- |
 | 服务端下发的动态文案 | App 进程里的 Java locale | Hook `Locale.getDefault()`（含 `Category` 重载）、`LocaleList.getDefault/getAdjustedDefault`、locale 类系统属性 |
-| App 里写死的界面文案 | system_server 下发的**应用语言**（per-app locale） | `LocaleManager.setApplicationLocales()`，仅在未显式设置时写一次 |
+| App 里写死的界面文案 | system_server 下发的**应用语言**（per-app locale） | system_server 侧按配置返回应用语言；目标进程启动早期再兜底校正系统记录 |
 
-写死的文案（如 FBT / Bloks 字符串表）不读进程内的 Java 对象，只认 system_server 记录的应用语言——实测在 App 进程里改 Configuration、刷 AssetManager、Hook 配置下发入口都无效。所以模块用官方 API 设置应用语言，自身不需要 root/adb，重启后仍然有效；如果 App 或你之后自己选了语言，模块不再覆盖。
+写死的文案（如 FBT / Bloks 字符串表）不读进程内的 Java 对象，只认 system_server 记录的应用语言——实测在 App 进程里改 Configuration、刷 AssetManager、Hook 配置下发入口都无效。所以模块把配置作为唯一标准：勾选系统框架后，system_server 在目标进程绑定前就按配置给出应用语言，App 启动时拿到的 Configuration 已经是配置语言；目标进程内再在最早入口校正一次系统记录作为兜底。已配置的 App 在系统设置里手动改语言会被配置覆盖，删掉配置后才恢复手动控制。
 
-日志锚点：`APP LOCALE SET -> en_US` / `APP LOCALE KEEP (explicit)` / `APP LOCALE FAIL`。设置后系统会重建目标 App 的界面。
+日志锚点：`SYSTEM APP LOCALE SET <包名> -> en_US` / `APP LOCALE SET <旧> -> en_US` / `APP LOCALE KEEP (already set)` / `APP LOCALE FAIL`。
 
 **固定 debug 签名**：`app/debug.keystore` 已入库，两个分支每次 CI 编译签名一致，可以直接 `adb install -r` 覆盖升级、不会因签名不符被拒或丢配置。仅供 debug 使用，勿用于 release。
 
 ## 已知局限
 
 - 配置在 App 界面里改，改完需要重启目标 App 才生效（模块在进程加载时读取一次）
-- 应用语言由模块在首次运行时写入系统设置；卸载模块不会自动清掉该记录，需要的话在「系统设置 → 应用 → 语言」里改回
+- 应用语言以模块配置为准；卸载模块不会自动清掉已写入的系统记录，需要的话在「系统设置 → 应用 → 语言」里改回
 - 只 Hook Java 层，走 NDK `__system_property_get` 的管不到
 - 只管 SIM / 网络 / 语言 / 时区，不碰 IMEI 和设备指纹
 
