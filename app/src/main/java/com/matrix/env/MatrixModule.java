@@ -348,6 +348,86 @@ public class MatrixModule extends XposedModule {
         return chain.proceed();
     }
 
+    /** Replace EVERY Configuration argument of a framework config call. */
+    private Object proceedWithSpoofedConfigs(
+            io.github.libxposed.api.XposedInterface.Chain chain,
+            Locale spoofed, android.os.LocaleList list) throws Throwable {
+        try {
+            Object[] args = chain.getArgs().toArray();
+            boolean changed = false;
+            for (int i = 0; i < args.length; i++) {
+                Object a = args[i];
+                if (a instanceof android.content.res.Configuration
+                        && isDeviceDefault((android.content.res.Configuration) a)) {
+                    android.content.res.Configuration c =
+                            new android.content.res.Configuration(
+                                    (android.content.res.Configuration) a);
+                    applyLocale(c, spoofed, list);
+                    args[i] = c;
+                    changed = true;
+                }
+            }
+            if (changed) return chain.proceed(args);
+        } catch (Throwable ignored) {}
+        return chain.proceed();
+    }
+
+    /**
+     * Hook the paths system_server uses to PUSH an override
+     * Configuration into this process. A per-app locale works this way
+     * and does switch the fixed UI strings (proved on-device); hooking
+     * only Java getters inside the process cannot reproduce it, because
+     * FBT/Bloks read the pushed Configuration, not our mutated object.
+     * We still skip any Configuration that is not the device default,
+     * so a language the app selected itself keeps priority.
+     */
+    private void hookConfigDelivery(ClassLoader cl, final Locale spoofed,
+                                    final android.os.LocaleList list) {
+        String[] classes = {
+                "android.app.ActivityThread",
+                "android.app.ResourcesManager",
+                "android.content.res.ResourcesImpl",
+                "android.app.ContextImpl",
+        };
+        String[] names = {
+                "handleConfigurationChanged",
+                "updatePendingConfiguration",
+                "applyConfigurationToResourcesLocked",
+                "applyConfigurationToResources",
+                "updateConfiguration",
+                "createConfigurationContext",
+        };
+        int total = 0;
+        for (String cn : classes) {
+            try {
+                Class<?> k = Class.forName(cn, true, cl);
+                int n = 0;
+                for (Method m : k.getDeclaredMethods()) {
+                    boolean nameHit = false;
+                    for (String want : names) {
+                        if (m.getName().equals(want)) { nameHit = true; break; }
+                    }
+                    if (!nameHit) continue;
+                    boolean hasCfg = false;
+                    for (Class<?> p : m.getParameterTypes()) {
+                        if (p == android.content.res.Configuration.class) {
+                            hasCfg = true; break;
+                        }
+                    }
+                    if (!hasCfg) continue;
+                    hook(m).intercept(chain ->
+                            proceedWithSpoofedConfigs(chain, spoofed, list));
+                    n++;
+                }
+                total += n;
+                log(Log.INFO, TAG, "CFG HOOKS " + cn + " x" + n);
+            } catch (Throwable t) {
+                log(Log.WARN, TAG, "cfg hooks fail " + cn + ": " + t.getMessage());
+            }
+        }
+        log(Log.INFO, TAG, "CFG HOOKS total=" + total);
+    }
+
     /** Push the spoofed Configuration down into AssetManager once. */
     private void applyToResources(Context ctx, Locale spoofed,
                                   android.os.LocaleList list) {
@@ -359,6 +439,43 @@ public class MatrixModule extends XposedModule {
                     new android.content.res.Configuration(res.getConfiguration());
             applyLocale(cfg, spoofed, list);
             res.updateConfiguration(cfg, res.getDisplayMetrics());
+
+            // Resources.getSystem() is a separate global instance; FBT
+            // and other i18n tables often read its Configuration.
+            try {
+                android.content.res.Resources sys =
+                        android.content.res.Resources.getSystem();
+                android.content.res.Configuration sc =
+                        new android.content.res.Configuration(sys.getConfiguration());
+                applyLocale(sc, spoofed, list);
+                sys.updateConfiguration(sc, sys.getDisplayMetrics());
+            } catch (Throwable ignored) {}
+
+            // The initial Configuration was pushed BEFORE the module's
+            // hooks existed. Re-run the framework's own delivery path
+            // once so every ResourcesImpl is rebuilt on the spoofed
+            // locale — equivalent to a per-app locale, but in-process.
+            try {
+                Class<?> at = Class.forName("android.app.ActivityThread");
+                Object thread = at.getMethod("currentActivityThread").invoke(null);
+                if (thread != null) {
+                    for (Method m : at.getDeclaredMethods()) {
+                        if (!m.getName().equals("handleConfigurationChanged")) continue;
+                        Class<?>[] ps = m.getParameterTypes();
+                        if (ps.length != 1
+                                || ps[0] != android.content.res.Configuration.class) continue;
+                        m.setAccessible(true);
+                        android.content.res.Configuration push =
+                                new android.content.res.Configuration(cfg);
+                        m.invoke(thread, push);
+                        log(Log.INFO, TAG, "CFG PUSH OK");
+                        break;
+                    }
+                }
+            } catch (Throwable t) {
+                log(Log.WARN, TAG, "CFG PUSH FAIL: " + t.getMessage());
+            }
+
             resourcesApplied = true;
             log(Log.INFO, TAG, "RES APPLIED -> " + spoofed
                     + " (AssetManager now resolves "
@@ -497,6 +614,12 @@ public class MatrixModule extends XposedModule {
             } catch (Throwable t) {
                 log(Log.WARN, TAG, "attachBaseContext hook fail: " + t.getMessage());
             }
+
+            // 4) The framework's config-delivery path (the one a
+            // system per-app locale uses). Without this the fixed UI
+            // strings keep the device language no matter what we do
+            // to the Java getters inside this process.
+            hookConfigDelivery(cl, spoofed, spoofedList);
 
             log(Log.INFO, TAG, "hooked Resources.getConfiguration -> " + spoofed
                     + " (in-place + AssetManager)");
