@@ -114,13 +114,36 @@ public class MainActivity extends Activity {
                     JSONObject e = loads.getJSONObject(c.packageName);
                     sb.append("• ").append(c.label).append("：已加载")
                             .append(e.optBoolean("has_config", false) ? "，有配置" : "，无配置")
+                            .append("，来源 ").append(e.optString("source", "none"))
                             .append("，")
                             .append(fmt.format(new java.util.Date(e.optLong("time", 0))))
                             .append("\n");
+                    String diag = e.optString("diag", "");
+                    if (!diag.isEmpty()) {
+                        sb.append("  诊断：").append(diag).append("\n");
+                    }
                 } else {
                     sb.append("• ").append(c.label)
                             .append("：还没加载到，检查 LSPosed 里是否启用模块、作用域是否勾上它\n");
                 }
+            }
+            // Most recent load of ANY package: if the module only ever
+            // loads into e.g. "android", this line shows it — proving
+            // the module runs but the target app is not in its scope.
+            String newestPkg = null;
+            long newestTime = 0;
+            java.util.Iterator<String> keys = loads.keys();
+            while (keys.hasNext()) {
+                String pkg = keys.next();
+                long t = loads.getJSONObject(pkg).optLong("time", 0);
+                if (t > newestTime) {
+                    newestTime = t;
+                    newestPkg = pkg;
+                }
+            }
+            if (newestPkg != null) {
+                sb.append("最近一次加载：").append(newestPkg).append("，")
+                        .append(fmt.format(new java.util.Date(newestTime)));
             }
             tvStatus.setText(sb.toString().trim());
         } catch (Exception e) {

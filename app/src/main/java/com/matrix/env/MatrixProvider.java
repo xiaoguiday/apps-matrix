@@ -68,6 +68,10 @@ public class MatrixProvider extends ContentProvider {
                 org.json.JSONObject entry = new org.json.JSONObject();
                 entry.put("time", System.currentTimeMillis());
                 entry.put("has_config", extras != null && extras.getBoolean("has_config", false));
+                if (extras != null) {
+                    entry.put("source", extras.getString("source", "none"));
+                    entry.put("diag", extras.getString("diag", ""));
+                }
                 loads.put(arg == null ? "" : arg, entry);
                 prefs.edit().putString(KEY_LAST_LOADED, loads.toString()).apply();
             } catch (Throwable ignored) {}

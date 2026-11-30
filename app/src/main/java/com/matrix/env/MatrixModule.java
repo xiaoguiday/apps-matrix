@@ -103,6 +103,12 @@ public class MatrixModule implements IXposedHookLoadPackage {
         return null;
     }
 
+    // Diagnostic: which config source was used for the last lookup, and
+    // what each source returned. Reported to the UI so the user can see
+    // exactly which link in the config path is broken.
+    private String lastSource = "none";
+    private String lastDiag = "";
+
     /** Tell the UI (via MatrixProvider) that this module loaded into a process. */
     private void reportLoaded(String packageName, boolean hasConfig) {
         try {
@@ -110,6 +116,8 @@ public class MatrixModule implements IXposedHookLoadPackage {
             if (appCtx == null) return;
             Bundle extras = new Bundle();
             extras.putBoolean("has_config", hasConfig);
+            extras.putString("source", lastSource);
+            extras.putString("diag", lastDiag);
             appCtx.getContentResolver().call(
                     Uri.parse("content://" + MatrixProvider.AUTHORITY),
                     MatrixProvider.METHOD_REPORT_LOADED, packageName, extras);
@@ -117,6 +125,9 @@ public class MatrixModule implements IXposedHookLoadPackage {
     }
 
     private JSONObject loadMatrixFor(String packageName) {
+        lastSource = "none";
+        StringBuilder diag = new StringBuilder();
+
         // 1. ContentProvider first (authoritative): the module runs in
         // the target app's process, so it asks this app's exported
         // provider for the matrix over Binder. This is the channel that
@@ -125,22 +136,34 @@ public class MatrixModule implements IXposedHookLoadPackage {
         // "no spoofing", so return null.
         try {
             Context appCtx = anyContext();
-            if (appCtx != null) {
+            if (appCtx == null) {
+                diag.append("provider:no-ctx;");
+            } else {
                 Bundle result = appCtx.getContentResolver().call(
                         Uri.parse("content://" + MatrixProvider.AUTHORITY),
                         MatrixProvider.METHOD_GET_MATRIX, null, null);
-                if (result != null) {
+                if (result == null) {
+                    diag.append("provider:null;");
+                } else {
                     String json = result.getString(MatrixProvider.KEY_MATRIX_JSON, null);
-                    if (json != null && json.length() > 0) {
+                    if (json == null || json.length() == 0) {
+                        diag.append("provider:empty;");
+                    } else {
                         JSONObject root = new JSONObject(json);
                         if (root.has(packageName)) {
+                            lastSource = "provider";
+                            diag.append("provider:found;");
+                            lastDiag = diag.toString();
                             return root.getJSONObject(packageName);
                         }
+                        diag.append("provider:no-pkg;");
+                        lastDiag = diag.toString();
                         return null;
                     }
                 }
             }
         } catch (Throwable t) {
+            diag.append("provider:error;");
             XposedBridge.log(TAG + ": provider read failed: " + t.getMessage());
         }
 
@@ -153,41 +176,60 @@ public class MatrixModule implements IXposedHookLoadPackage {
             XSharedPreferences prefs = new XSharedPreferences("com.matrix.env", "matrix_prefs");
             prefs.reload();
             String json = prefs.getString("matrix_json", null);
-            if (json != null && json.length() > 0) {
+            if (json == null || json.length() == 0) {
+                diag.append("xshared:empty;");
+            } else {
                 JSONObject root = new JSONObject(json);
                 if (root.has(packageName)) {
+                    lastSource = "xshared";
+                    diag.append("xshared:found;");
+                    lastDiag = diag.toString();
                     return root.getJSONObject(packageName);
                 }
+                diag.append("xshared:no-pkg;");
+                lastDiag = diag.toString();
                 return null;
             }
         } catch (Throwable t) {
+            diag.append("xshared:error;");
             XposedBridge.log(TAG + ": XSharedPreferences read failed: " + t.getMessage());
         }
 
         // 3. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
+        // This is the ORIGINAL developer's path, unchanged: the classloader
+        // reads assets/matrix.json from this module's own APK. It is empty
+        // ({}) by the user's requirement, so it normally finds nothing.
         try {
             // Read from module's own APK assets via classloader
             java.io.InputStream is = getClass().getClassLoader().getResourceAsStream("assets/matrix.json");
             if (is == null) {
+                diag.append("assets:missing;");
                 XposedBridge.log(TAG + ": matrix.json not found in classloader resources");
-                return null;
-            }
-            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
-            byte[] tmp = new byte[1024];
-            int len;
-            while ((len = is.read(tmp)) != -1) {
-                baos.write(tmp, 0, len);
-            }
-            is.close();
-            byte[] buf = baos.toByteArray();
+            } else {
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                byte[] tmp = new byte[1024];
+                int len;
+                while ((len = is.read(tmp)) != -1) {
+                    baos.write(tmp, 0, len);
+                }
+                is.close();
+                byte[] buf = baos.toByteArray();
 
-            JSONObject root = new JSONObject(new String(buf, "UTF-8"));
-            if (root.has(packageName)) {
-                return root.getJSONObject(packageName);
+                JSONObject root = new JSONObject(new String(buf, "UTF-8"));
+                if (root.has(packageName)) {
+                    lastSource = "assets";
+                    diag.append("assets:found;");
+                    lastDiag = diag.toString();
+                    return root.getJSONObject(packageName);
+                }
+                diag.append("assets:empty;");
             }
         } catch (Throwable t) {
+            diag.append("assets:error;");
             XposedBridge.log(TAG + ": config error: " + t.getMessage());
         }
+        lastDiag = diag.toString();
+        XposedBridge.log(TAG + ": no config for " + packageName + " [" + lastDiag + "]");
         return null;
     }
 
