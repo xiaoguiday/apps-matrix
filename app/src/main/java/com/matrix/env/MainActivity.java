@@ -99,6 +99,10 @@ public class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
         tvEmpty.setVisibility(configList.isEmpty() ? View.VISIBLE : View.GONE);
         refreshStatus();
+        // Mirror the current matrix into the LSPosed daemon store
+        // (Remote Preferences) so the migrated module can read it.
+        // Runs off the UI thread; a no-op until the service connects.
+        new Thread(() -> RemoteStore.syncFromLocal(MainActivity.this)).start();
     }
 
     /**

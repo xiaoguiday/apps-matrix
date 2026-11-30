@@ -96,18 +96,32 @@ public class ConfigStore {
         return parse(json);
     }
 
+    /** The raw matrix JSON string as saved locally, or null. */
+    public static String loadRawJson(Context context) {
+        try {
+            return prefs(context).getString(KEY_JSON, null);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     public static void saveAll(Context context, Map<String, MatrixConfig> all) {
         try {
             JSONObject root = new JSONObject();
             for (Map.Entry<String, MatrixConfig> e : all.entrySet()) {
                 root.put(e.getKey(), e.getValue().toJson());
             }
+            String json = root.toString();
             // commit() (sync) so the file exists before we chmod it below.
             prefs(context)
                     .edit()
-                    .putString(KEY_JSON, root.toString())
+                    .putString(KEY_JSON, json)
                     .commit();
             makeWorldReadable(context);
+            // Mirror into the LSPosed daemon store (Remote Preferences):
+            // the migrated module reads the matrix from there. Best
+            // effort — a no-op until the service is connected.
+            RemoteStore.putMatrix(context, json);
         } catch (Exception ignored) {}
     }
 

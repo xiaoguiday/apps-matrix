@@ -26,4 +26,9 @@ android {
 
 dependencies {
     compileOnly 'de.robv.android.xposed:api:82'
+    // libxposed service client: writes the matrix into the LSPosed
+    // daemon store (Remote Preferences). This is the bridge for the
+    // migration away from New XSharedPreferences (see RemoteStore).
+    // The module itself is still legacy in this build.
+    implementation 'io.github.libxposed:service:102.0.0'
 }
