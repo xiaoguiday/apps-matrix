@@ -332,12 +332,16 @@ public class MainActivity extends Activity {
         // This was missing before, so manual add had no preset entry.
         Button btnPickPreset = view.findViewById(R.id.btn_pick_preset);
         if (btnPickPreset != null) {
+            // Editing an already-added config: the top button is
+            // "预设一键修改" (one tap swaps the whole region).
+            // Adding a new config: it stays "一键选地区预设".
+            btnPickPreset.setText(existing != null ? "预设一键修改" : "一键选地区预设");
             btnPickPreset.setOnClickListener(v -> {
                 final List<RegionPreset> presets = PresetStore.loadAll(this);
                 ArrayAdapter<RegionPreset> presetAdapter = new ArrayAdapter<>(
                         this, android.R.layout.simple_list_item_1, presets);
                 new AlertDialog.Builder(this)
-                        .setTitle("一键选地区预设")
+                        .setTitle(existing != null ? "预设一键修改" : "一键选地区预设")
                         .setAdapter(presetAdapter, (d2, which) -> {
                             RegionPreset p = presets.get(which);
                             etSimOp.setText(p.simOperator);
@@ -349,7 +353,7 @@ public class MainActivity extends Activity {
                             etLang.setText(p.localeLanguage);
                             etLocaleCountry.setText(p.localeCountry);
                             etTz.setText(p.timezone);
-                            Toast.makeText(this, "已填入：" + p.name, Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, (existing != null ? "已修改为：" : "已填入：") + p.name, Toast.LENGTH_SHORT).show();
                         })
                         .setNeutralButton("自定义地区…", (d2, w2) -> showCustomPresetDialog(null, null))
                         .setNegativeButton("取消", null)
