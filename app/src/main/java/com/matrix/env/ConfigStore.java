@@ -26,8 +26,69 @@ public class ConfigStore {
     public static final String PREFS_NAME = "matrix_prefs";
     public static final String KEY_JSON = "matrix_json";
 
+    /** True once MODE_WORLD_READABLE has been observed to work. */
+    private static Boolean sharedMode = null;
+    private static boolean migrated = false;
+
+    /**
+     * The preferences file, LSPosed-style.
+     *
+     * Per the LSPosed wiki ("New XSharedPreferences", API 93+): the
+     * framework hooks ContextImpl so that getSharedPreferences() in
+     * MODE_WORLD_READABLE returns a world-readable file in a
+     * daemon-managed location, which XSharedPreferences in a target
+     * app can read. MODE_PRIVATE (what we used before) is NEVER
+     * shared — that was the bug: the module in TikTok's process could
+     * not read it, on Android 17 or any other version.
+     *
+     * If the hook is not active (LSPosed off), MODE_WORLD_READABLE
+     * throws SecurityException on stock Android, so fall back to
+     * MODE_PRIVATE instead of crashing.
+     */
+    public static synchronized SharedPreferences prefs(Context context) {
+        SharedPreferences sp;
+        try {
+            sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
+            sharedMode = Boolean.TRUE;
+        } catch (Exception e) {
+            sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            sharedMode = Boolean.FALSE;
+        }
+        migrateIfNeeded(context, sp);
+        return sp;
+    }
+
+    /** True if the shared (world-readable) mode is in effect. */
+    public static boolean isSharedMode() {
+        return sharedMode != null && sharedMode;
+    }
+
+    /** One-time: copy entries saved earlier in the MODE_PRIVATE file
+     * into the shared file, so existing configs are not lost. */
+    private static void migrateIfNeeded(Context context, SharedPreferences target) {
+        if (migrated) return;
+        migrated = true;
+        try {
+            if (target.getAll().isEmpty()) {
+                SharedPreferences old = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                if (!old.getAll().isEmpty()) {
+                    SharedPreferences.Editor ed = target.edit();
+                    for (Map.Entry<String, ?> e : old.getAll().entrySet()) {
+                        Object v = e.getValue();
+                        if (v instanceof String) ed.putString(e.getKey(), (String) v);
+                        else if (v instanceof Boolean) ed.putBoolean(e.getKey(), (Boolean) v);
+                        else if (v instanceof Integer) ed.putInt(e.getKey(), (Integer) v);
+                        else if (v instanceof Long) ed.putLong(e.getKey(), (Long) v);
+                        else if (v instanceof Float) ed.putFloat(e.getKey(), (Float) v);
+                    }
+                    ed.commit();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
     public static Map<String, MatrixConfig> loadAll(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = prefs(context);
         String json = prefs.getString(KEY_JSON, null);
         if (json == null || json.length() == 0) {
             return new LinkedHashMap<>();
@@ -42,7 +103,7 @@ public class ConfigStore {
                 root.put(e.getKey(), e.getValue().toJson());
             }
             // commit() (sync) so the file exists before we chmod it below.
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs(context)
                     .edit()
                     .putString(KEY_JSON, root.toString())
                     .commit();

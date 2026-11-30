@@ -12,13 +12,14 @@ import android.os.Bundle;
  * Cross-process config channel.
  *
  * The Xposed module runs inside the TARGET app's process (e.g. TikTok),
- * under a different UID from this app. ConfigStore keeps the matrix in
- * SharedPreferences with MODE_PRIVATE, so XSharedPreferences (which
- * reads the prefs file directly) cannot open that file from another
- * UID: on modern Android the app data dir is 0700 and SELinux
- * categories block it too. That is why a config saved in the UI never
- * reached the target app, and the module silently fell back to the
- * empty assets/matrix.json — no hooks, no effect.
+ * under a different UID from this app. The primary channel is now
+ * LSPosed's own XSharedPreferences mechanism (see ConfigStore: the app
+ * saves in MODE_WORLD_READABLE so the framework redirects the file to a
+ * daemon-managed location the module can read). This provider is a
+ * second attempt: it serves the same matrix over Binder. Note it can
+ * fail when the target app cannot see this app (Android 11+ package
+ * visibility), in which case the module falls through to
+ * XSharedPreferences and then to the (empty) assets/matrix.json.
  *
  * This provider runs in THIS app's process and serves the matrix over
  * Binder (ContentResolver.call), which works across UIDs. It is
@@ -49,8 +50,7 @@ public class MatrixProvider extends ContentProvider {
             Bundle out = new Bundle();
             try {
                 Context ctx = getContext();
-                SharedPreferences prefs = ctx.getSharedPreferences(
-                        ConfigStore.PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences prefs = ConfigStore.prefs(ctx);
                 String json = prefs.getString(ConfigStore.KEY_JSON, null);
                 out.putString(KEY_MATRIX_JSON, json == null ? "" : json);
             } catch (Throwable ignored) {
@@ -61,8 +61,7 @@ public class MatrixProvider extends ContentProvider {
         if (METHOD_REPORT_LOADED.equals(method)) {
             try {
                 Context ctx = getContext();
-                SharedPreferences prefs = ctx.getSharedPreferences(
-                        ConfigStore.PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences prefs = ConfigStore.prefs(ctx);
                 org.json.JSONObject loads = new org.json.JSONObject(
                         prefs.getString(KEY_LAST_LOADED, "{}"));
                 org.json.JSONObject entry = new org.json.JSONObject();
@@ -81,8 +80,7 @@ public class MatrixProvider extends ContentProvider {
             Bundle out = new Bundle();
             try {
                 Context ctx = getContext();
-                SharedPreferences prefs = ctx.getSharedPreferences(
-                        ConfigStore.PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences prefs = ConfigStore.prefs(ctx);
                 out.putString(KEY_STATUS, prefs.getString(KEY_LAST_LOADED, "{}"));
             } catch (Throwable ignored) {
                 out.putString(KEY_STATUS, "{}");

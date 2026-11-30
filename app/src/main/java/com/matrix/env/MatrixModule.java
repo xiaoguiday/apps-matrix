@@ -128,12 +128,40 @@ public class MatrixModule implements IXposedHookLoadPackage {
         lastSource = "none";
         StringBuilder diag = new StringBuilder();
 
-        // 1. ContentProvider first (authoritative): the module runs in
-        // the target app's process, so it asks this app's exported
-        // provider for the matrix over Binder. This is the channel that
-        // actually works across UIDs. If the UI has saved anything, it
-        // is authoritative: a package missing from it means
-        // "no spoofing", so return null.
+        // 1. XSharedPreferences FIRST — the official LSPosed path.
+        // The app saves matrix_prefs in MODE_WORLD_READABLE, so the
+        // framework redirects the file to a daemon-managed location
+        // this process can read (LSPosed wiki, "New XSharedPreferences",
+        // API 93+; our xposedminversion is 93). This used to be second
+        // because the app saved MODE_PRIVATE, which is never shared.
+        // If the UI has saved anything, it is authoritative: a package
+        // missing from it means "no spoofing", so return null.
+        try {
+            XSharedPreferences prefs = new XSharedPreferences("com.matrix.env", "matrix_prefs");
+            prefs.reload();
+            String json = prefs.getString("matrix_json", null);
+            if (json == null || json.length() == 0) {
+                diag.append("xshared:empty;");
+            } else {
+                JSONObject root = new JSONObject(json);
+                if (root.has(packageName)) {
+                    lastSource = "xshared";
+                    diag.append("xshared:found;");
+                    lastDiag = diag.toString();
+                    return root.getJSONObject(packageName);
+                }
+                diag.append("xshared:no-pkg;");
+                lastDiag = diag.toString();
+                return null;
+            }
+        } catch (Throwable t) {
+            diag.append("xshared:error;");
+            XposedBridge.log(TAG + ": XSharedPreferences read failed: " + t.getMessage());
+        }
+
+        // 2. ContentProvider (second attempt): ask this app's exported
+        // provider for the matrix over Binder. May fail when the target
+        // app cannot see this app (Android 11+ package visibility).
         try {
             Context appCtx = anyContext();
             if (appCtx == null) {
@@ -165,34 +193,6 @@ public class MatrixModule implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             diag.append("provider:error;");
             XposedBridge.log(TAG + ": provider read failed: " + t.getMessage());
-        }
-
-        // 2. UI-saved config via XSharedPreferences: MainActivity writes
-        // the whole matrix as JSON into SharedPreferences ("matrix_prefs"
-        // / "matrix_json"). NOTE: this reads the prefs file directly and
-        // fails on modern Android when the file is MODE_PRIVATE, which
-        // is why the provider above is tried first. Kept as fallback.
-        try {
-            XSharedPreferences prefs = new XSharedPreferences("com.matrix.env", "matrix_prefs");
-            prefs.reload();
-            String json = prefs.getString("matrix_json", null);
-            if (json == null || json.length() == 0) {
-                diag.append("xshared:empty;");
-            } else {
-                JSONObject root = new JSONObject(json);
-                if (root.has(packageName)) {
-                    lastSource = "xshared";
-                    diag.append("xshared:found;");
-                    lastDiag = diag.toString();
-                    return root.getJSONObject(packageName);
-                }
-                diag.append("xshared:no-pkg;");
-                lastDiag = diag.toString();
-                return null;
-            }
-        } catch (Throwable t) {
-            diag.append("xshared:error;");
-            XposedBridge.log(TAG + ": XSharedPreferences read failed: " + t.getMessage());
         }
 
         // 3. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).

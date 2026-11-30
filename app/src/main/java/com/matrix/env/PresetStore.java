@@ -23,8 +23,7 @@ public class PresetStore {
     public static List<RegionPreset> loadCustom(Context context) {
         List<RegionPreset> out = new ArrayList<>();
         try {
-            SharedPreferences prefs = context.getSharedPreferences(
-                    ConfigStore.PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences prefs = ConfigStore.prefs(context);
             String json = prefs.getString(KEY_CUSTOM_PRESETS, null);
             if (json == null || json.length() == 0) return out;
             JSONArray arr = new JSONArray(json);
@@ -41,7 +40,7 @@ public class PresetStore {
             for (RegionPreset p : custom) {
                 arr.put(p.toJson());
             }
-            context.getSharedPreferences(ConfigStore.PREFS_NAME, Context.MODE_PRIVATE)
+            ConfigStore.prefs(context)
                     .edit()
                     .putString(KEY_CUSTOM_PRESETS, arr.toString())
                     .apply();

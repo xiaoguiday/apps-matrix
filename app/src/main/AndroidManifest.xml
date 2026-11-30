@@ -18,7 +18,8 @@
 
     <application
         android:label="AppsMatrix"
-        android:icon="@android:drawable/ic_menu_compass">
+        android:icon="@android:drawable/ic_menu_compass"
+        android:forceQueryable="true">
 
         <meta-data
             android:name="xposedmodule"
@@ -29,6 +30,11 @@
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
+        <!-- Explicitly enable LSPosed's new XSharedPreferences
+             (also enabled by xposedminversion >= 93). -->
+        <meta-data
+            android:name="xposedsharedprefs"
+            android:value="true" />
         <!-- NOTE: no xposedscope on purpose. The original project declared
              xposedscope=["android"], which in LSPosed is a whitelist:
              the module could only load into the system_server process

@@ -123,8 +123,12 @@ public class MainActivity extends Activity {
                         sb.append("  诊断：").append(diag).append("\n");
                     }
                 } else {
+                    // No report arrived. The report itself travels over
+                    // the provider, which Android 11+ package visibility
+                    // can block — so "no report" does NOT prove the
+                    // module is absent. Verify by visible effect instead.
                     sb.append("• ").append(c.label)
-                            .append("：还没加载到，检查 LSPosed 里是否启用模块、作用域是否勾上它\n");
+                            .append("：未收到加载回传，请直接看 TikTok 界面语言是否已变\n");
                 }
             }
             // Most recent load of ANY package: if the module only ever
@@ -143,8 +147,13 @@ public class MainActivity extends Activity {
             }
             if (newestPkg != null) {
                 sb.append("最近一次加载：").append(newestPkg).append("，")
-                        .append(fmt.format(new java.util.Date(newestTime)));
+                        .append(fmt.format(new java.util.Date(newestTime)))
+                        .append("\n");
             }
+            sb.append("配置通道：")
+                    .append(ConfigStore.isSharedMode()
+                            ? "共享模式（LSPosed 可读）"
+                            : "私有模式（LSPosed 可能读不到）");
             tvStatus.setText(sb.toString().trim());
         } catch (Exception e) {
             tvStatus.setText("模块状态：读取失败");
@@ -524,7 +533,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("清空", (dialog, which) -> {
                     // Only remove the app configs, NOT the custom presets.
                     // There are no built-in app configs to restore.
-                    getSharedPreferences(ConfigStore.PREFS_NAME, Context.MODE_PRIVATE)
+                    ConfigStore.prefs(MainActivity.this)
                             .edit().remove(ConfigStore.KEY_JSON).apply();
                     reload();
                     Toast.makeText(this, "已清空，安装后需自己设置", Toast.LENGTH_SHORT).show();
