@@ -29,6 +29,8 @@ dependencies {
     // libxposed service client: writes the matrix into the LSPosed
     // daemon store (Remote Preferences). This is the bridge for the
     // migration away from New XSharedPreferences (see RemoteStore).
-    // The module itself is still legacy in this build.
-    implementation 'io.github.libxposed:service:102.0.0'
+    // Use 101.0.0 (not 102.0.0): the 102 AARs demand compileSdk 37,
+    // the 101 AARs only demand 36, and API 101 has everything this
+    // module needs. The module itself is still legacy in this build.
+    implementation 'io.github.libxposed:service:101.0.0'
 }
