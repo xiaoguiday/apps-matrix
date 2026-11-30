@@ -350,7 +350,7 @@ public class MatrixModule extends XposedModule {
                 String name = m.getName();
                 if (name.equals("getApplicationLocales")) {
                     hook(m).intercept(chain -> {
-                        String pkg = firstStringArg(chain.getArgs());
+                        String pkg = firstStringArg(chain.getArgs().toArray(new Object[0]));
                         android.os.LocaleList configured =
                                 configuredLocaleListForSystem(pkg);
                         if (configured != null) return configured;
@@ -359,7 +359,7 @@ public class MatrixModule extends XposedModule {
                     n++;
                 } else if (name.equals("setApplicationLocales")) {
                     hook(m).intercept(chain -> {
-                        Object[] args = chain.getArgs();
+                        Object[] args = chain.getArgs().toArray(new Object[0]);
                         String pkg = firstStringArg(args);
                         android.os.LocaleList configured =
                                 configuredLocaleListForSystem(pkg);
