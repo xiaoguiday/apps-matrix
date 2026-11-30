@@ -9,15 +9,17 @@ import android.net.Uri;
 import android.os.Bundle;
 
 /**
- * Cross-process config channel (fallback + load reporting).
+ * Cross-process config channel (primary) + load reporting.
  *
  * The module runs inside the TARGET app's process (e.g. TikTok),
- * under a different UID from this app. The primary channel is now
- * Remote Preferences (LSPosed daemon store, see RemoteStore). This
- * provider is the second attempt: it serves the same matrix over
- * Binder. Note it can fail when the target app cannot see this app
- * (Android 11+ package visibility), in which case the module falls
- * through to the (empty) assets/matrix.json.
+ * under a different UID from this app. It asks this provider for the
+ * matrix every time a target app loads, so adding or editing a config
+ * in the UI takes effect on the next restart of the target app. The
+ * provider reads the app's own private prefs, so it always serves
+ * the latest saved config. It can fail when the target app cannot
+ * see this app (Android 11+ package visibility); the manifest sets
+ * android:forceQueryable="true" to keep this app visible, and the
+ * module then falls through to the (empty) assets/matrix.json.
  *
  * This provider runs in THIS app's process and serves the matrix over
  * Binder (ContentResolver.call), which works across UIDs. It is

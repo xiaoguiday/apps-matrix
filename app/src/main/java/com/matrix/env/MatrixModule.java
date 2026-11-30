@@ -1,7 +1,6 @@
 package com.matrix.env;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -20,13 +19,18 @@ import io.github.libxposed.api.XposedModuleInterface;
  *
  * Entry is declared in META-INF/xposed/java_init.list, config in
  * META-INF/xposed/module.prop — no legacy <meta-data> tags, no
- * xposed_init, no New XSharedPreferences. That is the whole point of
- * this rewrite: LSPosed 2.2.0 flags New XSharedPreferences
- * (xposedsharedprefs) as deprecated and will remove it in 2.3.0.
+ * xposed_init, no New XSharedPreferences, no MODE_WORLD_READABLE.
+ * LSPosed 2.2.0 flags New XSharedPreferences (xposedsharedprefs) as
+ * deprecated and will remove it in 2.3.0, so this module does not use
+ * it at all.
  *
- * Config delivery: Remote Preferences (LSPosed daemon store) first,
- * then the exported ContentProvider, then the baked-in assets file
- * (empty {} by the user's requirement).
+ * Config delivery: the module asks this app's exported
+ * ContentProvider (MatrixProvider) for the matrix every time a target
+ * app loads, so adding or editing a config in the UI takes effect on
+ * the next restart of the target app — no rebuild, no daemon store.
+ * The config lives only in the app's own private SharedPreferences
+ * and is served fresh over Binder. Fallback is the baked-in assets
+ * file (empty {} by the user's requirement).
  */
 public class MatrixModule extends XposedModule {
 
@@ -140,37 +144,16 @@ public class MatrixModule extends XposedModule {
         lastSource = "none";
         StringBuilder diag = new StringBuilder();
 
-        // 1. Remote Preferences FIRST — the official modern path.
-        // The UI writes matrix_prefs/matrix_json into the LSPosed
-        // daemon store (see RemoteStore); this process reads it here.
-        // Read-only in hooked apps. If the UI has saved anything, it
-        // is authoritative: a package missing from it means "no
-        // spoofing", so return null.
-        try {
-            SharedPreferences prefs = getRemotePreferences(RemoteStore.GROUP);
-            String json = prefs.getString(RemoteStore.KEY_JSON, null);
-            if (json == null || json.length() == 0) {
-                diag.append("remote:empty;");
-            } else {
-                JSONObject root = new JSONObject(json);
-                if (root.has(packageName)) {
-                    lastSource = "remote";
-                    diag.append("remote:found;");
-                    lastDiag = diag.toString();
-                    return root.getJSONObject(packageName);
-                }
-                diag.append("remote:no-pkg;");
-                lastDiag = diag.toString();
-                return null;
-            }
-        } catch (Throwable t) {
-            diag.append("remote:error;");
-            log(Log.WARN, TAG, "RemotePreferences read failed: " + t.getMessage());
-        }
-
-        // 2. ContentProvider (second attempt): ask this app's exported
-        // provider for the matrix over Binder. May fail when the target
-        // app cannot see this app (Android 11+ package visibility).
+        // 1. ContentProvider FIRST: ask this app's exported provider
+        // for the matrix over Binder. The provider reads the app's own
+        // private prefs, so this always returns the latest saved
+        // config — adding or editing a config in the UI takes effect
+        // on the next restart of the target app. If the UI has saved
+        // anything, it is authoritative: a package missing from it
+        // means "no spoofing", so return null.
+        // May fail when the target app cannot see this app (Android
+        // 11+ package visibility); the manifest sets
+        // android:forceQueryable="true" to keep this app visible.
         try {
             Context appCtx = anyContext();
             if (appCtx == null) {
@@ -204,7 +187,7 @@ public class MatrixModule extends XposedModule {
             log(Log.WARN, TAG, "provider read failed: " + t.getMessage());
         }
 
-        // 3. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
+        // 2. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
         // The classloader reads assets/matrix.json from this module's
         // own APK. It is empty ({}) by the user's requirement, so it
         // normally finds nothing.

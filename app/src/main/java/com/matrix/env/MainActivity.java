@@ -56,13 +56,13 @@ import java.util.Map;
  * region (or a custom region), and save. MatrixModule returns null
  * for apps with no saved profile, so they run unmodified.
  *
- * No recompile is needed: MatrixModule reads the saved matrix via
- * Remote Preferences (LSPosed daemon store) or this app's exported
- * MatrixProvider, and the target app only needs a restart. The home
- * screen shows only the most recent load of any package (the proof
- * the module is running) plus the config channel (远程偏好 / 本地偏好）;
- * the per-app load lines were removed because the report channel can
- * be blocked while the module works.
+ * No recompile is needed: MatrixModule reads the saved matrix fresh
+ * through this app's exported MatrixProvider (ContentProvider) every
+ * time a target app loads, and the target app only needs a restart.
+ * The home screen shows only the most recent load of any package (the
+ * proof the module is running) plus the config channel; the per-app
+ * load lines were removed because the report channel can be blocked
+ * while the module works.
  */
 public class MainActivity extends Activity {
 
@@ -99,10 +99,6 @@ public class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
         tvEmpty.setVisibility(configList.isEmpty() ? View.VISIBLE : View.GONE);
         refreshStatus();
-        // Mirror the current matrix into the LSPosed daemon store
-        // (Remote Preferences) so the migrated module can read it.
-        // Runs off the UI thread; a no-op until the service connects.
-        new Thread(() -> RemoteStore.syncFromLocal(MainActivity.this)).start();
     }
 
     /**
@@ -152,10 +148,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             sb.append("最近一次加载：读取失败\n");
         }
-        sb.append("配置通道：")
-                .append(RemoteStore.isAvailable()
-                        ? "远程偏好（LSPosed）"
-                        : "本地偏好（服务未连接）");
+        sb.append("配置通道：ContentProvider");
         tvStatus.setText(sb.toString().trim());
     }
 
