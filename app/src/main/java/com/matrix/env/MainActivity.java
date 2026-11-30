@@ -91,6 +91,23 @@ public class MainActivity extends Activity {
         findViewById(R.id.btn_reset).setOnClickListener(v -> showResetDialog());
 
         reload();
+        // The LSPosed service binds asynchronously — it usually
+        // connects a moment after launch. Refresh the channel line
+        // again shortly after, so the user sees it flip to
+        // "远程文件（LSPosed）" without reopening the app.
+        android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        handler.postDelayed(this::refreshStatus, 2000);
+        handler.postDelayed(this::refreshStatus, 5000);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Re-read the channel line (and re-sync the remote file) when
+        // coming back to the app, so a service that connected while
+        // the app was in the background shows up.
+        refreshStatus();
+        new Thread(() -> RemoteFileStore.syncFromLocal(MainActivity.this)).start();
     }
 
     private void reload() {
