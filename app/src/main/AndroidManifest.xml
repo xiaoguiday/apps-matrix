@@ -17,6 +17,7 @@
     </queries>
 
     <application
+        android:name=".App"
         android:label="AppsMatrix"
         android:description="@string/module_description"
         android:icon="@android:drawable/ic_menu_compass"

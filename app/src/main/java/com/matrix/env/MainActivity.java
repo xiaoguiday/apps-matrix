@@ -56,13 +56,13 @@ import java.util.Map;
  * region (or a custom region), and save. MatrixModule returns null
  * for apps with no saved profile, so they run unmodified.
  *
- * No recompile is needed: MatrixModule reads the saved matrix fresh
- * through this app's exported MatrixProvider (ContentProvider) every
- * time a target app loads, and the target app only needs a restart.
- * The home screen shows only the most recent load of any package (the
- * proof the module is running) plus the config channel; the per-app
- * load lines were removed because the report channel can be blocked
- * while the module works.
+ * No recompile is needed: MatrixModule reads the saved matrix from
+ * the LSPosed daemon-side Remote File (mirrored from this app on
+ * every save), and the target app only needs a restart. The home
+ * screen shows only the most recent load of any package (the proof
+ * the module is running) plus the config channel (远程文件 / 本地）;
+ * the per-app load lines were removed because the report channel can
+ * be blocked while the module works.
  */
 public class MainActivity extends Activity {
 
@@ -99,6 +99,10 @@ public class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
         tvEmpty.setVisibility(configList.isEmpty() ? View.VISIBLE : View.GONE);
         refreshStatus();
+        // Mirror the current matrix into the LSPosed daemon-side
+        // Remote File so the module can read it. Runs off the UI
+        // thread; a no-op until the service connects.
+        new Thread(() -> RemoteFileStore.syncFromLocal(MainActivity.this)).start();
     }
 
     /**
@@ -148,7 +152,10 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             sb.append("最近一次加载：读取失败\n");
         }
-        sb.append("配置通道：ContentProvider");
+        sb.append("配置通道：")
+                .append(RemoteFileStore.isAvailable()
+                        ? "远程文件（LSPosed）"
+                        : "本地（服务未连接）");
         tvStatus.setText(sb.toString().trim());
     }
 

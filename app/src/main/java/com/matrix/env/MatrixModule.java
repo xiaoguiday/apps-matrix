@@ -3,6 +3,7 @@ package com.matrix.env;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -24,13 +25,18 @@ import io.github.libxposed.api.XposedModuleInterface;
  * deprecated and will remove it in 2.3.0, so this module does not use
  * it at all.
  *
- * Config delivery: the module asks this app's exported
- * ContentProvider (MatrixProvider) for the matrix every time a target
+ * Config delivery: the module reads the matrix from the LSPosed
+ * daemon-side Remote File (see RemoteFileStore) every time a target
  * app loads, so adding or editing a config in the UI takes effect on
- * the next restart of the target app — no rebuild, no daemon store.
- * The config lives only in the app's own private SharedPreferences
- * and is served fresh over Binder. Fallback is the baked-in assets
- * file (empty {} by the user's requirement).
+ * the next restart of the target app — no rebuild. Remote Files are
+ * the modern, non-deprecated replacement for MODE_WORLD_READABLE
+ * that bypasses Android 11+ package visibility: the ContentProvider
+ * channel is blocked from TikTok (proved 2026-11-30: module
+ * enabled, TikTok ticked, 10 reboots, forceQueryable set, still no
+ * effect), so the provider is only a fallback now, then the baked-in
+ * assets file (empty {} by the user's requirement). This is NOT
+ * Remote Preferences (rejected by the user); it is a file the module
+ * reads, like the original assets file but dynamic.
  */
 public class MatrixModule extends XposedModule {
 
@@ -144,16 +150,57 @@ public class MatrixModule extends XposedModule {
         lastSource = "none";
         StringBuilder diag = new StringBuilder();
 
-        // 1. ContentProvider FIRST: ask this app's exported provider
-        // for the matrix over Binder. The provider reads the app's own
-        // private prefs, so this always returns the latest saved
-        // config — adding or editing a config in the UI takes effect
-        // on the next restart of the target app. If the UI has saved
-        // anything, it is authoritative: a package missing from it
-        // means "no spoofing", so return null.
-        // May fail when the target app cannot see this app (Android
-        // 11+ package visibility); the manifest sets
-        // android:forceQueryable="true" to keep this app visible.
+        // 1. Remote Files FIRST: read the matrix file from the LSPosed
+        // daemon. This bypasses Android 11+ package visibility, which
+        // blocks the ContentProvider from TikTok (proved 2026-11-30:
+        // module enabled, TikTok ticked, 10 reboots, forceQueryable
+        // set, still no effect). The UI mirrors the local config into
+        // this file on every save, so it always holds the latest.
+        // If the UI has saved anything, it is authoritative: a package
+        // missing from it means "no spoofing", so return null.
+        // Needs no Context — openRemoteFile is a framework call, so
+        // it works even before the target app's Application exists.
+        try {
+            ParcelFileDescriptor pfd = openRemoteFile(RemoteFileStore.FILE_NAME);
+            if (pfd == null) {
+                diag.append("remotefile:null;");
+            } else {
+                java.io.InputStream in =
+                        new ParcelFileDescriptor.AutoCloseInputStream(pfd);
+                java.io.ByteArrayOutputStream baos =
+                        new java.io.ByteArrayOutputStream();
+                byte[] tmp = new byte[1024];
+                int len;
+                while ((len = in.read(tmp)) != -1) {
+                    baos.write(tmp, 0, len);
+                }
+                in.close();
+                String json = new String(baos.toByteArray(), "UTF-8");
+                if (json.length() == 0) {
+                    diag.append("remotefile:empty;");
+                } else {
+                    JSONObject root = new JSONObject(json);
+                    if (root.has(packageName)) {
+                        lastSource = "remotefile";
+                        diag.append("remotefile:found;");
+                        lastDiag = diag.toString();
+                        return root.getJSONObject(packageName);
+                    }
+                    diag.append("remotefile:no-pkg;");
+                    lastDiag = diag.toString();
+                    return null;
+                }
+            }
+        } catch (java.io.FileNotFoundException e) {
+            diag.append("remotefile:notfound;");
+        } catch (Throwable t) {
+            diag.append("remotefile:error;");
+            log(Log.WARN, TAG, "remote file read failed: " + t.getMessage());
+        }
+
+        // 2. ContentProvider (second attempt): ask this app's exported
+        // provider for the matrix over Binder. May fail when the target
+        // app cannot see this app (Android 11+ package visibility).
         try {
             Context appCtx = anyContext();
             if (appCtx == null) {
@@ -187,7 +234,7 @@ public class MatrixModule extends XposedModule {
             log(Log.WARN, TAG, "provider read failed: " + t.getMessage());
         }
 
-        // 2. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
+        // 3. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
         // The classloader reads assets/matrix.json from this module's
         // own APK. It is empty ({}) by the user's requirement, so it
         // normally finds nothing.
