@@ -1,5 +1,9 @@
 package com.matrix.env;
 
+import android.content.Context;
+import android.net.Uri;
+import android.os.Bundle;
+
 import org.json.JSONObject;
 
 import java.util.HashMap;
@@ -8,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 
+import de.robv.android.xposed.AndroidAppHelper;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XSharedPreferences;
@@ -48,11 +53,38 @@ public class MatrixModule implements IXposedHookLoadPackage {
     }
 
     private JSONObject loadMatrixFor(String packageName) {
-        // 1. UI-saved config first: MainActivity writes the whole matrix
-        // as JSON into SharedPreferences ("matrix_prefs" / "matrix_json").
-        // XSharedPreferences lets this module process read it.
-        // If the UI has saved anything, it is authoritative: a package
-        // missing from it means "no spoofing", so return null.
+        // 1. ContentProvider first (authoritative): the module runs in
+        // the target app's process, so it asks this app's exported
+        // provider for the matrix over Binder. This is the channel that
+        // actually works across UIDs. If the UI has saved anything, it
+        // is authoritative: a package missing from it means
+        // "no spoofing", so return null.
+        try {
+            Context appCtx = AndroidAppHelper.currentApplication();
+            if (appCtx != null) {
+                Bundle result = appCtx.getContentResolver().call(
+                        Uri.parse("content://" + MatrixProvider.AUTHORITY),
+                        MatrixProvider.METHOD_GET_MATRIX, null, null);
+                if (result != null) {
+                    String json = result.getString(MatrixProvider.KEY_MATRIX_JSON, null);
+                    if (json != null && json.length() > 0) {
+                        JSONObject root = new JSONObject(json);
+                        if (root.has(packageName)) {
+                            return root.getJSONObject(packageName);
+                        }
+                        return null;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": provider read failed: " + t.getMessage());
+        }
+
+        // 2. UI-saved config via XSharedPreferences: MainActivity writes
+        // the whole matrix as JSON into SharedPreferences ("matrix_prefs"
+        // / "matrix_json"). NOTE: this reads the prefs file directly and
+        // fails on modern Android when the file is MODE_PRIVATE, which
+        // is why the provider above is tried first. Kept as fallback.
         try {
             XSharedPreferences prefs = new XSharedPreferences("com.matrix.env", "matrix_prefs");
             prefs.reload();
@@ -68,7 +100,7 @@ public class MatrixModule implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + ": XSharedPreferences read failed: " + t.getMessage());
         }
 
-        // 2. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
+        // 3. Fallback: baked-in assets/matrix.json (first launch, or UI never opened).
         try {
             // Read from module's own APK assets via classloader
             java.io.InputStream is = getClass().getClassLoader().getResourceAsStream("assets/matrix.json");

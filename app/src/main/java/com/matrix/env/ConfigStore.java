@@ -41,10 +41,30 @@ public class ConfigStore {
             for (Map.Entry<String, MatrixConfig> e : all.entrySet()) {
                 root.put(e.getKey(), e.getValue().toJson());
             }
+            // commit() (sync) so the file exists before we chmod it below.
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString(KEY_JSON, root.toString())
-                    .apply();
+                    .commit();
+            makeWorldReadable(context);
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Best-effort: make the prefs file world-readable so the old
+     * XSharedPreferences path can work on devices where it is allowed.
+     * On newer Android SELinux usually still blocks it; the
+     * ContentProvider is the reliable channel. Failures are ignored.
+     */
+    public static void makeWorldReadable(Context context) {
+        try {
+            java.io.File prefsFile = new java.io.File(
+                    context.getFilesDir().getParent() + "/shared_prefs/" + PREFS_NAME + ".xml");
+            prefsFile.setReadable(true, false);
+            java.io.File sharedPrefsDir = prefsFile.getParentFile();
+            if (sharedPrefsDir != null) sharedPrefsDir.setExecutable(true, false);
+            java.io.File dataDir = context.getFilesDir().getParentFile();
+            if (dataDir != null) dataDir.setExecutable(true, false);
         } catch (Exception ignored) {}
     }
 

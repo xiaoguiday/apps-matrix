@@ -33,6 +33,15 @@
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />
 
+        <!-- Cross-process config channel: the module runs in the target
+             app's process and reads the saved matrix through this
+             provider. Exported with no permission: it only serves the
+             user's own spoofing config. -->
+        <provider
+            android:name=".MatrixProvider"
+            android:authorities="com.matrix.env.provider"
+            android:exported="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
