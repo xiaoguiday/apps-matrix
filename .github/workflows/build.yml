@@ -2,7 +2,9 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    # Build every branch: main keeps the Remote File fix, and
+    # experiment branches (e.g. remote-preferences) get their own APK.
+    branches: ['**']
   workflow_dispatch:
 
 jobs:
@@ -49,5 +51,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: apps-matrix-debug
+          name: apps-matrix-${{ github.ref_name }}
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

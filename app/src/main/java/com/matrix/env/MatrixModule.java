@@ -50,15 +50,18 @@ public class MatrixModule extends XposedModule {
         log(Log.INFO, TAG, "onPackageReady for " + packageName);
 
         JSONObject matrix = loadMatrixFor(packageName);
-        // Report every load (even without a config) so the UI can show
-        // whether the module actually got into this app's process.
-        reportLoaded(packageName, matrix != null);
+        // Explicit, greppable verdict in the LSPosed log. The UI cannot
+        // know whether we loaded (the reverse ContentProvider channel
+        // is blocked by Android 11+ package visibility, and API 101
+        // offers no replacement), so THIS is where to check. Search
+        // the LSPosed module log for "AppsMatrix".
         if (matrix == null) {
-            log(Log.INFO, TAG, "no matrix for " + packageName + ", skipping");
+            log(Log.WARN, TAG, "LOAD FAIL pkg=" + packageName
+                    + " (no config) [" + lastDiag + "]");
             return;
         }
-
-        log(Log.INFO, TAG, "hooking " + packageName);
+        log(Log.INFO, TAG, "LOAD OK pkg=" + packageName
+                + " source=" + lastSource + " [" + lastDiag + "]");
 
         // Hook TelephonyManager in this app's process
         hookMethod(cl, "getSimOperator", matrix, "sim_operator");
@@ -81,7 +84,7 @@ public class MatrixModule extends XposedModule {
         hookResources(cl, matrix);
         hookLocaleList(cl, matrix);
 
-        log(Log.INFO, TAG, "all hooks installed for " + packageName);
+        log(Log.INFO, TAG, "HOOKS OK pkg=" + packageName);
     }
 
     /**
@@ -131,20 +134,14 @@ public class MatrixModule extends XposedModule {
     private String lastSource = "none";
     private String lastDiag = "";
 
-    /** Tell the UI (via MatrixProvider) that this module loaded into a process. */
-    private void reportLoaded(String packageName, boolean hasConfig) {
-        try {
-            Context appCtx = anyContext();
-            if (appCtx == null) return;
-            Bundle extras = new Bundle();
-            extras.putBoolean("has_config", hasConfig);
-            extras.putString("source", lastSource);
-            extras.putString("diag", lastDiag);
-            appCtx.getContentResolver().call(
-                    Uri.parse("content://" + MatrixProvider.AUTHORITY),
-                    MatrixProvider.METHOD_REPORT_LOADED, packageName, extras);
-        } catch (Throwable ignored) {}
-    }
+    // No load reporting to the UI any more. The old reportLoaded()
+    // used ContentResolver.call() into our own ContentProvider, but a
+    // hooked app (e.g. TikTok) cannot see this app on Android 11+, so
+    // the report never arrived and the UI always showed "暂无记录"
+    // even while spoofing worked. libxposed API 101 has no writable
+    // reverse channel (remote prefs/files are read-only here), so the
+    // honest replacement is the LOAD OK / LOAD FAIL line in the
+    // framework log plus the UI's own provable status (ModuleStatus).
 
     private JSONObject loadMatrixFor(String packageName) {
         lastSource = "none";

@@ -39,13 +39,21 @@ public class RemoteFileStore {
         return App.service != null;
     }
 
-    /** Write the whole matrix JSON into the daemon-side file. Best effort. */
-    public static void putMatrix(Context ctx, String json) {
+    /** Write the whole matrix JSON into the daemon-side file. */
+    public static boolean putMatrix(Context ctx, String json) {
         XposedService service = App.service;
-        if (service == null || json == null) return;
+        if (service == null || json == null) {
+            // A failed delivery must be visible on the home screen —
+            // silently skipping it is what made the old status useless.
+            ModuleStatus.recordSync(ctx, false, "服务未连接", 0);
+            return false;
+        }
         try {
             ParcelFileDescriptor pfd = service.openRemoteFile(FILE_NAME);
-            if (pfd == null) return;
+            if (pfd == null) {
+                ModuleStatus.recordSync(ctx, false, "openRemoteFile 返回 null", 0);
+                return false;
+            }
             // AutoCloseOutputStream extends FileOutputStream, so we can
             // reach the underlying channel. TRUNCATE FIRST: the daemon
             // opens remote files for read-write without truncating, so
@@ -61,8 +69,21 @@ public class RemoteFileStore {
             } finally {
                 out.close();
             }
+            ModuleStatus.recordSync(ctx, true, null, countPackages(json));
+            return true;
         } catch (Throwable t) {
             Log.w(TAG, "remote file write failed: " + t.getMessage());
+            ModuleStatus.recordSync(ctx, false,
+                    t.getClass().getSimpleName() + ": " + t.getMessage(), 0);
+            return false;
+        }
+    }
+
+    private static int countPackages(String json) {
+        try {
+            return new org.json.JSONObject(json).length();
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 

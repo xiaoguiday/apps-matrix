@@ -67,9 +67,22 @@ AppsMatrix **按进程 Hook**，每个 App 只看到你喂给它的身份，其�
 
 </details>
 
+## 分支说明：配置通道
+
+| 分支 | 配置主通道 | 说明 |
+| --- | --- | --- |
+| `main` | Remote File | UI 把整份 JSON 写进 LSPosed 守护进程的远程文件，模块侧读取。已修复「写入不截断导致残留旧字符」和「assets 读取路径错误」两个 bug。 |
+| `remote-preferences` | **Remote Preferences** | 改用框架原生 KV：`XposedService.getRemotePreferences()` 写、`XposedInterface.getRemotePreferences()` 只读。官方推荐用于配置更新，不受 LSPosed 2.3.0 移除 New XSharedPreferences 的影响；无需自己处理文件流、截断和 JSON 拼装。 |
+
+两个分支的 CI 都会各自产出 `app-debug.apk`（artifact 名带分支名）。配置都在 App 界面里改，改完重启目标 App 生效，不需要重新编译。
+
+**关于首页「模块状态」**：早期版本会显示「最近一次加载」，但它依赖目标 App 进程通过 ContentProvider 反向回报，而 Android 11+ 包可见性会挡住这条通道（TikTok 上已证实），于是永远显示「暂无记录」——即使模块已加载、伪装已生效。libxposed API 101 没有可用的反向通道（模块侧远程配置只读），所以这个功能已被移除。现在首页只显示 UI 能自证的结论，每項都带明确的成功/失败判定：配置下发结果（含时间、应用数）、框架通道与 remote 能力、LSPosed 作用域是否勾选完整。至于「模块是否真的加载进目标 App」，请看 LSPosed 模块日志：成功是 `LOAD OK` / `HOOKS OK`，失败是 `LOAD FAIL`（都带包名、配置来源和 diag），也可以直接看目标 App 的表现。
+
+LSPosed 2.2.0 起会对使用 New XSharedPreferences（`xposedsharedprefs` + `MODE_WORLD_READABLE`）的模块告警，并计划 2.3.0 移除。这两个分支都**不使用**该机制。
+
 ## 已知局限
 
-- 配置写死在 APK 里，换目标得重新编译
+- 配置在 App 界面里改，改完需要重启目标 App 才生效（模块在进程加载时读取一次）
 - 只 Hook Java 层，走 NDK `__system_property_get` 的管不到
 - 只管 SIM / 网络 / 语言 / 时区，不碰 IMEI 和设备指纹
 
