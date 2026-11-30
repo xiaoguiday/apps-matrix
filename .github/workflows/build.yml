@@ -27,6 +27,17 @@ jobs:
           ls "$ANDROID_HOME/platforms" | head -20
           ls "$ANDROID_HOME/build-tools" | head -20
 
+      - name: Ensure Android API 36 platform
+        # libxposed 102.0.0 AARs require compileSdk >= 36. Install the
+        # platform if the runner image does not ship it yet.
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then
+            SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            [ -x "$SDKMGR" ] || SDKMGR="$(command -v sdkmanager)"
+            echo "y" | "$SDKMGR" --sdk_root="$ANDROID_HOME" "platforms;android-36"
+          fi
+          ls "$ANDROID_HOME/platforms" | grep android-36
+
       - name: Set up Gradle 8.5
         uses: gradle/actions/setup-gradle@v3
         with:
