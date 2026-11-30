@@ -300,16 +300,136 @@ public class MatrixModule extends XposedModule {
         }
     }
 
+    // The REAL device locale, captured BEFORE any hook is installed.
+    // It lets us tell "the system default" apart from "the app
+    // explicitly selected a language". The latter must keep priority:
+    // we never touch LocaleManager / AppCompatDelegate / per-app
+    // locales, and we skip any Configuration that is not the device
+    // default (i.e. one the app deliberately overrode).
+    private static volatile Locale deviceLocale = null;
+    private volatile boolean resourcesApplied = false;
+
+    private static Locale spoofedLocale(JSONObject matrix) throws Exception {
+        return new Locale(matrix.getString("locale_language"),
+                matrix.getString("locale_country"));
+    }
+
+    /** True only when cfg still carries the untouched device default. */
+    private static boolean isDeviceDefault(android.content.res.Configuration cfg) {
+        if (cfg == null || deviceLocale == null) return false;
+        try {
+            android.os.LocaleList list = cfg.getLocales();
+            if (list == null || list.isEmpty()) return false;
+            Locale first = list.get(0);
+            return first != null
+                    && first.getLanguage().equalsIgnoreCase(deviceLocale.getLanguage())
+                    && first.getCountry().equalsIgnoreCase(deviceLocale.getCountry());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Write the spoofed locale into a Configuration IN PLACE. */
+    private static void applyLocale(android.content.res.Configuration cfg,
+                                    Locale spoofed, android.os.LocaleList list) {
+        if (cfg == null) return;
+        try {
+            // setLocales() also refreshes the deprecated .locale field,
+            // which a lot of legacy/FB code still reads directly.
+            cfg.setLocales(list);
+        } catch (Throwable t) {
+            try { cfg.setLocale(spoofed); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Replace arg0 of a hooked call with a spoofed Configuration copy. */
+    private Object proceedWithLocale(
+            io.github.libxposed.api.XposedInterface.Chain chain,
+            Locale spoofed, android.os.LocaleList list) throws Throwable {
+        try {
+            Object a0 = chain.getArg(0);
+            if (a0 instanceof android.content.res.Configuration
+                    && isDeviceDefault((android.content.res.Configuration) a0)) {
+                android.content.res.Configuration c =
+                        new android.content.res.Configuration(
+                                (android.content.res.Configuration) a0);
+                applyLocale(c, spoofed, list);
+                Object[] args = chain.getArgs().toArray();
+                args[0] = c;
+                return chain.proceed(args);
+            }
+        } catch (Throwable ignored) {}
+        return chain.proceed();
+    }
+
+    /** Push the spoofed Configuration down into AssetManager once. */
+    private void applyToResources(Context ctx, Locale spoofed,
+                                  android.os.LocaleList list) {
+        if (ctx == null || resourcesApplied) return;
+        try {
+            android.content.res.Resources res = ctx.getResources();
+            if (res == null) return;
+            android.content.res.Configuration cfg =
+                    new android.content.res.Configuration(res.getConfiguration());
+            applyLocale(cfg, spoofed, list);
+            res.updateConfiguration(cfg, res.getDisplayMetrics());
+            resourcesApplied = true;
+            log(Log.INFO, TAG, "RES APPLIED -> " + spoofed
+                    + " (AssetManager now resolves "
+                    + spoofed.getLanguage() + " resources)");
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "RES FAIL: " + t.getMessage());
+        }
+    }
+
     private void hookLocale(ClassLoader cl, final JSONObject matrix) {
         try {
-            final String lang = matrix.getString("locale_language");
-            final String country = matrix.getString("locale_country");
-            final Locale spoofed = new Locale(lang, country);
+            final Locale spoofed = spoofedLocale(matrix);
+            if (deviceLocale == null) {
+                try { deviceLocale = Locale.getDefault(); }
+                catch (Throwable t) { deviceLocale = Locale.SIMPLIFIED_CHINESE; }
+            }
 
+            // Cover BOTH overloads: getDefault() and
+            // getDefault(Locale.Category) (FORMAT/DISPLAY drive dates,
+            // numbers and relative-time strings).
             Class<?> localeClass = Class.forName("java.util.Locale", true, cl);
-            Method m = localeClass.getDeclaredMethod("getDefault");
-            hook(m).intercept(chain -> spoofed);
-            log(Log.INFO, TAG, "hooked Locale -> " + spoofed);
+            int n = 0;
+            for (Method m : localeClass.getDeclaredMethods()) {
+                if (m.getName().equals("getDefault")) {
+                    hook(m).intercept(chain -> spoofed);
+                    n++;
+                }
+            }
+            log(Log.INFO, TAG, "hooked Locale.getDefault x" + n + " -> " + spoofed);
+
+            // WebView / RN / split_browser_engine read raw system props.
+            try {
+                Class<?> sp = Class.forName("android.os.SystemProperties", true, cl);
+                for (Method m : sp.getDeclaredMethods()) {
+                    if (!m.getName().equals("get")) continue;
+                    Class<?>[] ps = m.getParameterTypes();
+                    if (ps.length == 0 || ps[0] != String.class) continue;
+                    hook(m).intercept(chain -> {
+                        try {
+                            Object k = chain.getArg(0);
+                            String key = k instanceof String ? (String) k : "";
+                            if (key.equals("persist.sys.locale")
+                                    || key.equals("ro.product.locale")) {
+                                return spoofed.toLanguageTag();
+                            }
+                            if (key.endsWith(".language")) return spoofed.getLanguage();
+                            if (key.endsWith(".country") || key.endsWith(".region")) {
+                                return spoofed.getCountry();
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                }
+                log(Log.INFO, TAG, "hooked SystemProperties locale keys");
+            } catch (Throwable t) {
+                log(Log.WARN, TAG, "sysprops hook fail: " + t.getMessage());
+            }
         } catch (Throwable t) {
             log(Log.WARN, TAG, "locale hook fail: " + t.getMessage());
         }
@@ -317,29 +437,83 @@ public class MatrixModule extends XposedModule {
 
     private void hookResources(ClassLoader cl, final JSONObject matrix) {
         try {
-            final String lang = matrix.getString("locale_language");
-            final String country = matrix.getString("locale_country");
-            final Locale spoofed = new Locale(lang, country);
+            final Locale spoofed = spoofedLocale(matrix);
+            final android.os.LocaleList spoofedList =
+                    new android.os.LocaleList(spoofed);
 
             Class<?> resClass = Class.forName("android.content.res.Resources", true, cl);
-            Method m = resClass.getDeclaredMethod("getConfiguration");
-            hook(m).intercept(chain -> {
-                try {
+
+            // 1) getConfiguration(): mutate the SHARED Configuration in
+            // place instead of returning a copy. A copy only fooled code
+            // that called the getter; anything that cached the object,
+            // read .locale / .getLocales() directly, or relied on the
+            // AssetManager (which selects values-zh-rCN resources) still
+            // saw Chinese -> the "fixed UI strings stay Chinese" half.
+            Method gc = resClass.getDeclaredMethod("getConfiguration");
+            hook(gc).intercept(chain -> {
+                Object r = chain.proceed();
+                if (r instanceof android.content.res.Configuration) {
                     android.content.res.Configuration cfg =
-                            (android.content.res.Configuration) chain.proceed();
-                    if (cfg != null) {
-                        // Return a copy, never mutate the shared object.
-                        android.content.res.Configuration copy =
-                                new android.content.res.Configuration(cfg);
-                        copy.setLocale(spoofed);
-                        return copy;
-                    }
-                    return cfg;
-                } catch (Throwable ignored) {
-                    return chain.proceed();
+                            (android.content.res.Configuration) r;
+                    if (isDeviceDefault(cfg)) applyLocale(cfg, spoofed, spoofedList);
                 }
+                return r;
             });
-            log(Log.INFO, TAG, "hooked Resources.getConfiguration -> " + spoofed);
+
+            // 2) updateConfiguration(): keep AssetManager on the spoofed
+            // locale whenever the framework or the app re-applies a
+            // configuration. This is the call that actually switches
+            // values-zh-rCN -> values.
+            try {
+                Method uc = resClass.getDeclaredMethod("updateConfiguration",
+                        android.content.res.Configuration.class,
+                        android.util.DisplayMetrics.class);
+                hook(uc).intercept(chain ->
+                        proceedWithLocale(chain, spoofed, spoofedList));
+            } catch (Throwable ignored) {}
+
+            // 2b) ResourcesImpl.updateConfiguration(...) is the hidden
+            // path Android 12+ actually uses internally. Signature varies
+            // by release, so match by name + first parameter type.
+            try {
+                Class<?> impl = Class.forName("android.content.res.ResourcesImpl", true, cl);
+                int ni = 0;
+                for (Method mm : impl.getDeclaredMethods()) {
+                    if (!mm.getName().equals("updateConfiguration")) continue;
+                    Class<?>[] ps = mm.getParameterTypes();
+                    if (ps.length == 0
+                            || ps[0] != android.content.res.Configuration.class) continue;
+                    hook(mm).intercept(chain ->
+                            proceedWithLocale(chain, spoofed, spoofedList));
+                    ni++;
+                }
+                log(Log.INFO, TAG, "hooked ResourcesImpl.updateConfiguration x" + ni);
+            } catch (Throwable t) {
+                log(Log.WARN, TAG, "resourcesimpl hook fail: " + t.getMessage());
+            }
+
+            // 3) attachBaseContext(): the first moment a real Context
+            // exists. Push the config into AssetManager once, otherwise
+            // nothing changes until Android happens to re-apply config.
+            try {
+                Class<?> cw = Class.forName("android.content.ContextWrapper", true, cl);
+                Method ab = cw.getDeclaredMethod("attachBaseContext", Context.class);
+                hook(ab).intercept(chain -> {
+                    Object r = chain.proceed();
+                    try {
+                        Object base = chain.getArg(0);
+                        if (base instanceof Context) {
+                            applyToResources((Context) base, spoofed, spoofedList);
+                        }
+                    } catch (Throwable ignored) {}
+                    return r;
+                });
+            } catch (Throwable t) {
+                log(Log.WARN, TAG, "attachBaseContext hook fail: " + t.getMessage());
+            }
+
+            log(Log.INFO, TAG, "hooked Resources.getConfiguration -> " + spoofed
+                    + " (in-place + AssetManager)");
         } catch (Throwable t) {
             log(Log.WARN, TAG, "resources hook fail: " + t.getMessage());
         }
@@ -347,15 +521,22 @@ public class MatrixModule extends XposedModule {
 
     private void hookLocaleList(ClassLoader cl, final JSONObject matrix) {
         try {
-            final String lang = matrix.getString("locale_language");
-            final String country = matrix.getString("locale_country");
             final android.os.LocaleList spoofedList =
-                    new android.os.LocaleList(new Locale(lang, country));
+                    new android.os.LocaleList(spoofedLocale(matrix));
 
+            // getAdjustedDefault() is a SEPARATE static used by the
+            // framework, WebView/Chromium and resource fallback. Hooking
+            // only getDefault() leaves it returning the real zh-CN list.
             Class<?> listClass = Class.forName("android.os.LocaleList", true, cl);
-            Method m = listClass.getDeclaredMethod("getDefault");
-            hook(m).intercept(chain -> spoofedList);
-            log(Log.INFO, TAG, "hooked LocaleList.getDefault");
+            int n = 0;
+            for (Method m : listClass.getDeclaredMethods()) {
+                if (m.getName().equals("getDefault")
+                        || m.getName().equals("getAdjustedDefault")) {
+                    hook(m).intercept(chain -> spoofedList);
+                    n++;
+                }
+            }
+            log(Log.INFO, TAG, "hooked LocaleList x" + n);
         } catch (Throwable t) {
             log(Log.WARN, TAG, "localelist hook fail: " + t.getMessage());
         }
