@@ -5,10 +5,15 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 
 import org.json.JSONObject;
 import android.view.LayoutInflater;
@@ -18,15 +23,21 @@ import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.Filter;
+import android.widget.Filterable;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -109,6 +120,21 @@ public class MainActivity extends Activity {
             java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
                     "HH:mm", java.util.Locale.getDefault());
             StringBuilder sb = new StringBuilder("模块状态：\n");
+            // Most recent load of ANY package, computed first: if the
+            // module is running at all (e.g. it reported from webview)
+            // but not from this package, say so instead of implying
+            // the module is absent.
+            String newestPkg = null;
+            long newestTime = 0;
+            java.util.Iterator<String> keys = loads.keys();
+            while (keys.hasNext()) {
+                String pkg = keys.next();
+                long t = loads.getJSONObject(pkg).optLong("time", 0);
+                if (t > newestTime) {
+                    newestTime = t;
+                    newestPkg = pkg;
+                }
+            }
             for (MatrixConfig c : configList) {
                 if (loads.has(c.packageName)) {
                     JSONObject e = loads.getJSONObject(c.packageName);
@@ -123,28 +149,20 @@ public class MainActivity extends Activity {
                         sb.append("  诊断：").append(diag).append("\n");
                     }
                 } else {
-                    // No report arrived. The report itself travels over
-                    // the provider, which Android 11+ package visibility
-                    // can block — so "no report" does NOT prove the
-                    // module is absent. Verify by visible effect instead.
+                    // No report arrived for THIS package. The report
+                    // travels over the provider, which Android 11+
+                    // package visibility can block — so "no report"
+                    // does NOT prove the module is absent. Verify by
+                    // visible effect instead.
                     sb.append("• ").append(c.label)
-                            .append("：未收到加载回传，请直接看 TikTok 界面语言是否已变\n");
+                            .append("：未收到加载回传")
+                            .append(newestPkg != null ? "（模块正在运行）" : "")
+                            .append("，请直接看 TikTok 界面语言是否已变\n");
                 }
             }
             // Most recent load of ANY package: if the module only ever
             // loads into e.g. "android", this line shows it — proving
             // the module runs but the target app is not in its scope.
-            String newestPkg = null;
-            long newestTime = 0;
-            java.util.Iterator<String> keys = loads.keys();
-            while (keys.hasNext()) {
-                String pkg = keys.next();
-                long t = loads.getJSONObject(pkg).optLong("time", 0);
-                if (t > newestTime) {
-                    newestTime = t;
-                    newestPkg = pkg;
-                }
-            }
             if (newestPkg != null) {
                 sb.append("最近一次加载：").append(newestPkg).append("，")
                         .append(fmt.format(new java.util.Date(newestTime)))
@@ -171,33 +189,90 @@ public class MainActivity extends Activity {
     private static class InstalledApp {
         final String label;
         final String packageName;
-        InstalledApp(String label, String packageName) {
+        final ApplicationInfo info;
+        InstalledApp(String label, String packageName, ApplicationInfo info) {
             this.label = label;
             this.packageName = packageName;
+            this.info = info;
         }
         @Override public String toString() {
             return label + "\n" + packageName;
         }
     }
 
+    /**
+     * System-style app picker: icon + name + package, sorted by name
+     * (pinyin-aware, like the system list), with a search box.
+     * The old picker sorted by Unicode code point (Chinese labels
+     * looked random) and had no icons or search.
+     */
     private void showInstalledAppPicker() {
+        View view = getLayoutInflater().inflate(R.layout.dialog_pick_app, null);
+        final EditText etSearch = view.findViewById(R.id.et_search);
+        final TextView tvLoading = view.findViewById(R.id.tv_loading);
+        final ListView lvApps = view.findViewById(R.id.lv_apps);
+
+        final AppPickerAdapter adapter = new AppPickerAdapter(this);
+        lvApps.setAdapter(adapter);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("选择已安装应用")
+                .setView(view)
+                .setNegativeButton("取消", null)
+                .show();
+
+        lvApps.setOnItemClickListener((parent, v, position, id) -> {
+            InstalledApp app = adapter.getItem(position);
+            dialog.dismiss();
+            if (configs.containsKey(app.packageName)) {
+                showEditDialog(configs.get(app.packageName));
+            } else {
+                showRegionPicker(app);
+            }
+        });
+
+        etSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                adapter.getFilter().filter(s.toString());
+            }
+        });
+
+        // Load on a background thread: labels + icons for hundreds of
+        // apps can take a moment; the dialog opens immediately.
+        new Thread(() -> {
+            final List<InstalledApp> loaded = loadInstalledApps();
+            runOnUiThread(() -> {
+                if (loaded.isEmpty()) {
+                    tvLoading.setText("没有找到已安装的应用：请确认已授予查看已安装应用权限");
+                    return;
+                }
+                tvLoading.setVisibility(View.GONE);
+                // Hide apps that already have a profile, so the list
+                // stays useful. (They can still be edited from the
+                // main list.)
+                List<InstalledApp> unconfigured = new ArrayList<>();
+                for (InstalledApp app : loaded) {
+                    if (!configs.containsKey(app.packageName)) unconfigured.add(app);
+                }
+                adapter.setData(unconfigured.isEmpty() ? loaded : unconfigured);
+            });
+        }).start();
+    }
+
+    private List<InstalledApp> loadInstalledApps() {
         PackageManager pm = getPackageManager();
         List<InstalledApp> apps = new ArrayList<>();
-        // Primary: all installed apps. Requires QUERY_ALL_PACKAGES on
-        // Android 11+ (declared in the manifest); without it this list
-        // comes back empty, which was the reported bug.
+        // All installed apps (like the system / LSPosed list), except
+        // ourselves. Requires QUERY_ALL_PACKAGES on Android 11+
+        // (declared in the manifest).
         try {
             List<ApplicationInfo> installed = pm.getInstalledApplications(0);
             for (ApplicationInfo info : installed) {
-                // User apps only, but keep updated system apps (e.g. a
-                // preinstalled app the user updated): skip pure system
-                // apps, skip ourselves.
-                boolean isSystem = (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                boolean isUpdatedSystem = (info.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
-                if (isSystem && !isUpdatedSystem) continue;
                 if (info.packageName.equals(getPackageName())) continue;
                 String label = String.valueOf(pm.getApplicationLabel(info));
-                apps.add(new InstalledApp(label, info.packageName));
+                apps.add(new InstalledApp(label, info.packageName, info));
             }
         } catch (Exception ignored) {}
         // Fallback: if package visibility still returns nothing, list
@@ -205,53 +280,117 @@ public class MainActivity extends Activity {
         // <queries> element in the manifest).
         if (apps.isEmpty()) {
             try {
-                android.content.Intent launcher = new android.content.Intent(
-                        android.content.Intent.ACTION_MAIN);
-                launcher.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
-                List<android.content.pm.ResolveInfo> resolved =
-                        pm.queryIntentActivities(launcher, 0);
-                for (android.content.pm.ResolveInfo ri : resolved) {
+                Intent launcher = new Intent(Intent.ACTION_MAIN);
+                launcher.addCategory(Intent.CATEGORY_LAUNCHER);
+                for (ResolveInfo ri : pm.queryIntentActivities(launcher, 0)) {
                     String pkg = ri.activityInfo.packageName;
                     if (pkg.equals(getPackageName())) continue;
-                    String label = String.valueOf(ri.loadLabel(pm));
                     boolean exists = false;
                     for (InstalledApp a : apps) {
                         if (a.packageName.equals(pkg)) { exists = true; break; }
                     }
-                    if (!exists) apps.add(new InstalledApp(label, pkg));
+                    if (!exists) apps.add(new InstalledApp(
+                            String.valueOf(ri.loadLabel(pm)), pkg,
+                            ri.activityInfo.applicationInfo));
                 }
             } catch (Exception ignored) {}
         }
-        Collections.sort(apps, (a, b) -> a.label.compareToIgnoreCase(b.label));
-        if (apps.isEmpty()) {
-            Toast.makeText(this, "没有找到已安装的用户应用：请确认已授予查看已安装应用权限", Toast.LENGTH_LONG).show();
-            return;
+        // Collator sorts Chinese by pinyin, like the system list.
+        final Collator collator = Collator.getInstance(Locale.getDefault());
+        Collections.sort(apps, (a, b) -> collator.compare(a.label, b.label));
+        return apps;
+    }
+
+    private static class AppPickerAdapter extends BaseAdapter implements Filterable {
+        private final LayoutInflater inflater;
+        private final PackageManager pm;
+        private List<InstalledApp> all = new ArrayList<>();
+        private List<InstalledApp> shown = new ArrayList<>();
+        private final Map<String, Drawable> iconCache = new HashMap<>();
+
+        AppPickerAdapter(Context context) {
+            inflater = LayoutInflater.from(context);
+            pm = context.getPackageManager();
         }
 
-        // Hide apps that already have a profile, so the list stays useful.
-        // (They can still be edited from the main list.)
-        List<InstalledApp> unconfigured = new ArrayList<>();
-        for (InstalledApp app : apps) {
-            if (!configs.containsKey(app.packageName)) unconfigured.add(app);
+        void setData(List<InstalledApp> apps) {
+            all = new ArrayList<>(apps);
+            shown = new ArrayList<>(apps);
+            notifyDataSetChanged();
         }
-        final List<InstalledApp> shown = unconfigured.isEmpty() ? apps : unconfigured;
 
-        ArrayAdapter<InstalledApp> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_list_item_1, shown);
-        new AlertDialog.Builder(this)
-                .setTitle(unconfigured.isEmpty()
-                        ? "选择已安装应用（都已有配置，可编辑）"
-                        : "选择已安装应用")
-                .setAdapter(adapter, (dialog, which) -> {
-                    InstalledApp app = shown.get(which);
-                    if (configs.containsKey(app.packageName)) {
-                        showEditDialog(configs.get(app.packageName));
+        @Override public int getCount() { return shown.size(); }
+        @Override public InstalledApp getItem(int position) { return shown.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            ViewHolder h;
+            if (convertView == null) {
+                convertView = inflater.inflate(R.layout.item_pick_app, parent, false);
+                h = new ViewHolder();
+                h.icon = convertView.findViewById(R.id.iv_icon);
+                h.label = convertView.findViewById(R.id.tv_label);
+                h.pkg = convertView.findViewById(R.id.tv_pkg);
+                convertView.setTag(h);
+            } else {
+                h = (ViewHolder) convertView.getTag();
+            }
+            InstalledApp app = shown.get(position);
+            h.label.setText(app.label);
+            h.pkg.setText(app.packageName);
+            Drawable icon = iconCache.get(app.packageName);
+            if (icon == null) {
+                try {
+                    icon = app.info != null
+                            ? pm.getApplicationIcon(app.info)
+                            : pm.getApplicationIcon(app.packageName);
+                } catch (Exception e) {
+                    icon = null;
+                }
+                if (icon != null) iconCache.put(app.packageName, icon);
+            }
+            h.icon.setImageDrawable(icon);
+            return convertView;
+        }
+
+        private static class ViewHolder {
+            ImageView icon;
+            TextView label;
+            TextView pkg;
+        }
+
+        @Override
+        public Filter getFilter() {
+            return new Filter() {
+                @Override
+                protected FilterResults performFiltering(CharSequence constraint) {
+                    FilterResults r = new FilterResults();
+                    List<InstalledApp> out = new ArrayList<>();
+                    if (constraint == null || constraint.length() == 0) {
+                        out.addAll(all);
                     } else {
-                        showRegionPicker(app);
+                        String q = constraint.toString().toLowerCase(Locale.getDefault());
+                        for (InstalledApp a : all) {
+                            if (a.label.toLowerCase(Locale.getDefault()).contains(q)
+                                    || a.packageName.toLowerCase(Locale.getDefault()).contains(q)) {
+                                out.add(a);
+                            }
+                        }
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                    r.values = out;
+                    r.count = out.size();
+                    return r;
+                }
+
+                @Override
+                @SuppressWarnings("unchecked")
+                protected void publishResults(CharSequence constraint, FilterResults results) {
+                    shown = (List<InstalledApp>) results.values;
+                    notifyDataSetChanged();
+                }
+            };
+        }
     }
 
     // ---- 2. Pick a default region preset ----
