@@ -13,7 +13,7 @@ import android.os.Bundle;
  *
  * The module runs inside the TARGET app's process (e.g. TikTok),
  * under a different UID from this app. The primary channel is now
- * the LSPosed daemon-side Remote File (see RemoteFileStore), which
+ * the framework's Remote Preferences (see RemotePrefStore), which
  * bypasses Android 11+ package visibility. This provider is the
  * second attempt: it serves the same matrix over Binder. It can fail
  * when the target app cannot see this app (Android 11+ package

@@ -13,15 +13,16 @@ import java.util.Map;
  * Stores the editable matrix in SharedPreferences ("matrix_prefs",
  * key "matrix_json") instead of the baked-in assets file.
  *
- * The module reads the same matrix from the LSPosed daemon-side
- * Remote File (see RemoteFileStore) — the UI mirrors every save
- * there. The local prefs are the UI's own store and are
+ * The module reads the same matrix from the LSPosed framework's
+ * Remote Preferences (see RemotePrefStore) — the UI mirrors every
+ * save there. The local prefs are the UI's own store and are
  * MODE_PRIVATE: the old MODE_WORLD_READABLE + xposedsharedprefs
- * mechanism (New XSharedPreferences) is deprecated by LSPosed and
- * is gone from this build, so nothing here needs to be
- * world-readable. The ContentProvider is kept only as a fallback
- * for targets that can see this app; TikTok cannot (proved by 10
- * reboots with the module enabled and TikTok ticked).
+ * mechanism (New XSharedPreferences) is deprecated by LSPosed 2.2.0
+ * and removed in 2.3.0, so nothing here needs to be world-readable.
+ * Remote Preferences are the framework-native, non-deprecated
+ * replacement. The ContentProvider is kept only as a fallback for
+ * targets that can see this app; TikTok cannot (proved by 10 reboots
+ * with the module enabled and TikTok ticked).
  *
  * No preset app configs: assets/matrix.json is now empty ({}) and
  * loadAll() does NOT import anything on first launch. After install
@@ -66,13 +67,13 @@ public class ConfigStore {
                     .edit()
                     .putString(KEY_JSON, json)
                     .commit();
-            // Mirror into the LSPosed daemon-side Remote File: the
+            // Mirror into the framework's Remote Preferences: the
             // module reads the matrix from there (it bypasses the
             // package visibility that blocks the ContentProvider from
             // TikTok). Best effort — a no-op until the service is
             // connected; the sync also runs on app launch / service
-            // bind, so the file always catches up.
-            RemoteFileStore.putMatrix(context, json);
+            // bind, so the daemon value always catches up.
+            RemotePrefStore.putMatrix(context, json);
         } catch (Exception ignored) {}
     }
 

@@ -57,10 +57,10 @@ import java.util.Map;
  * for apps with no saved profile, so they run unmodified.
  *
  * No recompile is needed: MatrixModule reads the saved matrix from
- * the LSPosed daemon-side Remote File (mirrored from this app on
+ * the framework's Remote Preferences (mirrored from this app on
  * every save), and the target app only needs a restart. The home
  * screen shows only the most recent load of any package (the proof
- * the module is running) plus the config channel (远程文件 / 本地）;
+ * the module is running) plus the config channel (远程偏好 / 本地);
  * the per-app load lines were removed because the report channel can
  * be blocked while the module works.
  */
@@ -94,7 +94,7 @@ public class MainActivity extends Activity {
         // The LSPosed service binds asynchronously — it usually
         // connects a moment after launch. Refresh the channel line
         // again shortly after, so the user sees it flip to
-        // "远程文件（LSPosed）" without reopening the app.
+        // "远程偏好（LSPosed）" without reopening the app.
         android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
         handler.postDelayed(this::refreshStatus, 2000);
         handler.postDelayed(this::refreshStatus, 5000);
@@ -103,11 +103,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Re-read the channel line (and re-sync the remote file) when
+        // Re-read the channel line (and re-sync remote preferences) when
         // coming back to the app, so a service that connected while
         // the app was in the background shows up.
         refreshStatus();
-        new Thread(() -> RemoteFileStore.syncFromLocal(MainActivity.this)).start();
+        new Thread(() -> RemotePrefStore.syncFromLocal(MainActivity.this)).start();
     }
 
     private void reload() {
@@ -116,10 +116,10 @@ public class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
         tvEmpty.setVisibility(configList.isEmpty() ? View.VISIBLE : View.GONE);
         refreshStatus();
-        // Mirror the current matrix into the LSPosed daemon-side
-        // Remote File so the module can read it. Runs off the UI
-        // thread; a no-op until the service connects.
-        new Thread(() -> RemoteFileStore.syncFromLocal(MainActivity.this)).start();
+        // Mirror the current matrix into Remote Preferences so the
+        // module can read it. Runs off the UI thread; a no-op until
+        // the service connects.
+        new Thread(() -> RemotePrefStore.syncFromLocal(MainActivity.this)).start();
     }
 
     /**
@@ -170,8 +170,8 @@ public class MainActivity extends Activity {
             sb.append("最近一次加载：读取失败\n");
         }
         sb.append("配置通道：")
-                .append(RemoteFileStore.isAvailable()
-                        ? "远程文件（LSPosed）"
+                .append(RemotePrefStore.isAvailable()
+                        ? "远程偏好（LSPosed）"
                         : "本地（服务未连接）");
         tvStatus.setText(sb.toString().trim());
     }

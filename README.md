@@ -67,9 +67,20 @@ AppsMatrix **按进程 Hook**，每个 App 只看到你喂给它的身份，其�
 
 </details>
 
+## 分支说明：配置通道
+
+| 分支 | 配置主通道 | 说明 |
+| --- | --- | --- |
+| `main` | Remote File | UI 把整份 JSON 写进 LSPosed 守护进程的远程文件，模块侧读取。已修复「写入不截断导致残留旧字符」和「assets 读取路径错误」两个 bug。 |
+| `remote-preferences` | **Remote Preferences** | 本分支。改用框架原生 KV：`XposedService.getRemotePreferences()` 写、`XposedInterface.getRemotePreferences()` 只读。官方推荐用于配置更新，不受 LSPosed 2.3.0 移除 New XSharedPreferences 的影响；无需自己处理文件流、截断和 JSON 拼装。 |
+
+两个分支的 CI 都会各自产出 `app-debug.apk`（artifact 名带分支名）。配置都在 App 界面里改，改完重启目标 App 生效，不需要重新编译。
+
+LSPosed 2.2.0 起会对使用 New XSharedPreferences（`xposedsharedprefs` + `MODE_WORLD_READABLE`）的模块告警，并计划 2.3.0 移除。这两个分支都**不使用**该机制。
+
 ## 已知局限
 
-- 配置写死在 APK 里，换目标得重新编译
+- 配置在 App 界面里改，改完需要重启目标 App 才生效（模块在进程加载时读取一次）
 - 只 Hook Java 层，走 NDK `__system_property_get` 的管不到
 - 只管 SIM / 网络 / 语言 / 时区，不碰 IMEI 和设备指纹
 
