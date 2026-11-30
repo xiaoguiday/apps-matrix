@@ -440,6 +440,41 @@ public class MatrixModule extends XposedModule {
             }
         }
         log(Log.INFO, TAG, "CFG HOOKS total=" + total);
+        hookLocaleManager(cl, list);
+    }
+
+    /**
+     * App-level language (API 33 LocaleManager). When nothing was set
+     * explicitly the framework returns an EMPTY list and the app falls
+     * back to the device language — which is exactly why a system
+     * per-app locale switches fixed UI strings while in-process hooks
+     * do not. Return the spoofed list in that case. If the app or the
+     * user DID choose a language, keep theirs: app choice wins.
+     */
+    private void hookLocaleManager(ClassLoader cl,
+                                   final android.os.LocaleList list) {
+        try {
+            Class<?> lm = Class.forName("android.app.LocaleManager", true, cl);
+            int n = 0;
+            for (Method m : lm.getDeclaredMethods()) {
+                if (!m.getName().equals("getApplicationLocales")) continue;
+                if (m.getReturnType() != android.os.LocaleList.class) continue;
+                hook(m).intercept(chain -> {
+                    try {
+                        Object real = chain.proceed();
+                        if (real instanceof android.os.LocaleList
+                                && !((android.os.LocaleList) real).isEmpty()) {
+                            return real;   // explicit app/user language wins
+                        }
+                    } catch (Throwable ignored) {}
+                    return list;
+                });
+                n++;
+            }
+            log(Log.INFO, TAG, "LM HOOKS getApplicationLocales x" + n);
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "LM HOOKS FAIL: " + t.getMessage());
+        }
     }
 
     /** Push the spoofed Configuration down into AssetManager once. */
@@ -469,25 +504,52 @@ public class MatrixModule extends XposedModule {
             // hooks existed. Re-run the framework's own delivery path
             // once so every ResourcesImpl is rebuilt on the spoofed
             // locale — equivalent to a per-app locale, but in-process.
+            // Signature differs by Android release, so match ANY
+            // handleConfigurationChanged that takes a Configuration.
             try {
                 Class<?> at = Class.forName("android.app.ActivityThread");
                 Object thread = at.getMethod("currentActivityThread").invoke(null);
-                if (thread != null) {
+                if (thread == null) {
+                    log(Log.WARN, TAG, "CFG PUSH FAIL: no ActivityThread");
+                } else {
+                    boolean pushed = false;
+                    StringBuilder seen = new StringBuilder();
                     for (Method m : at.getDeclaredMethods()) {
                         if (!m.getName().equals("handleConfigurationChanged")) continue;
                         Class<?>[] ps = m.getParameterTypes();
-                        if (ps.length != 1
-                                || ps[0] != android.content.res.Configuration.class) continue;
+                        seen.append(m.getName()).append("(");
+                        for (Class<?> p : ps) seen.append(p.getSimpleName()).append(",");
+                        seen.append(") ");
+                        int idx = -1;
+                        for (int i = 0; i < ps.length; i++) {
+                            if (ps[i] == android.content.res.Configuration.class) {
+                                idx = i; break;
+                            }
+                        }
+                        if (idx < 0) continue;
+                        Object[] callArgs = new Object[ps.length];
+                        for (int i = 0; i < ps.length; i++) {
+                            if (i == idx) {
+                                callArgs[i] = new android.content.res.Configuration(cfg);
+                            } else if (ps[i] == boolean.class) callArgs[i] = false;
+                            else if (ps[i] == int.class) callArgs[i] = 0;
+                            else if (ps[i] == long.class) callArgs[i] = 0L;
+                            else callArgs[i] = null;
+                        }
                         m.setAccessible(true);
-                        android.content.res.Configuration push =
-                                new android.content.res.Configuration(cfg);
-                        m.invoke(thread, push);
-                        log(Log.INFO, TAG, "CFG PUSH OK");
+                        m.invoke(thread, callArgs);
+                        log(Log.INFO, TAG, "CFG PUSH OK args=" + ps.length
+                                + " sig=" + seen.toString().trim());
+                        pushed = true;
                         break;
+                    }
+                    if (!pushed) {
+                        log(Log.WARN, TAG, "CFG PUSH FAIL: no matching method; saw "
+                                + seen.toString().trim());
                     }
                 }
             } catch (Throwable t) {
-                log(Log.WARN, TAG, "CFG PUSH FAIL: " + t.getMessage());
+                log(Log.WARN, TAG, "CFG PUSH FAIL: " + t);
             }
 
             resourcesApplied = true;
