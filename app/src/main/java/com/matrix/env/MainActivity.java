@@ -57,12 +57,12 @@ import java.util.Map;
  * for apps with no saved profile, so they run unmodified.
  *
  * No recompile is needed: MatrixModule reads the saved matrix via
- * LSPosed's XSharedPreferences (shared mode) or this app's exported
+ * Remote Preferences (LSPosed daemon store) or this app's exported
  * MatrixProvider, and the target app only needs a restart. The home
  * screen shows only the most recent load of any package (the proof
- * the module is running) plus the config channel (shared / private
- * mode); the per-app load lines were removed because the report
- * channel can be blocked while the module works.
+ * the module is running) plus the config channel (远程偏好 / 本地偏好）;
+ * the per-app load lines were removed because the report channel can
+ * be blocked while the module works.
  */
 public class MainActivity extends Activity {
 
@@ -121,7 +121,6 @@ public class MainActivity extends Activity {
         // per-app lines were removed (the report channel can be
         // blocked while the module works), but this line stays: it is
         // the proof the module is running at all.
-        ConfigStore.prefs(this); // make sure isSharedMode() is current
         StringBuilder sb = new StringBuilder("模块状态：\n");
         try {
             Bundle result = getContentResolver().call(
@@ -154,9 +153,9 @@ public class MainActivity extends Activity {
             sb.append("最近一次加载：读取失败\n");
         }
         sb.append("配置通道：")
-                .append(ConfigStore.isSharedMode()
-                        ? "共享模式（LSPosed 可读）"
-                        : "私有模式（LSPosed 可能读不到）");
+                .append(RemoteStore.isAvailable()
+                        ? "远程偏好（LSPosed）"
+                        : "本地偏好（服务未连接）");
         tvStatus.setText(sb.toString().trim());
     }
 

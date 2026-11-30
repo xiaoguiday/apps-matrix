@@ -12,8 +12,8 @@ import io.github.libxposed.service.XposedServiceHelper;
  * store (Remote Preferences) — the modern replacement for New
  * XSharedPreferences, which LSPosed 2.2.0 flags as deprecated and plans
  * to remove in 2.3.0. When the service is connected, the current local
- * matrix is pushed into the daemon store so the (soon to be migrated)
- * module can read it from there.
+ * matrix is pushed into the daemon store so the module can read it
+ * from there (see MatrixModule / RemoteStore).
  */
 public class App extends Application implements XposedServiceHelper.OnServiceListener {
 

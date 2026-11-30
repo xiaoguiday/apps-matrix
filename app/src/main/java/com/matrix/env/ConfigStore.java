@@ -13,9 +13,12 @@ import java.util.Map;
  * Stores the editable matrix in SharedPreferences ("matrix_prefs",
  * key "matrix_json") instead of the baked-in assets file.
  *
- * The Xposed module reads the same prefs via XSharedPreferences, so
- * edits in the UI take effect after the target app restarts — no
- * recompile, no rebuild.
+ * The module reads the same matrix from the LSPosed daemon store
+ * (Remote Preferences, see RemoteStore) — the UI mirrors every save
+ * there. The local prefs are the UI's own store and are MODE_PRIVATE
+ * now: the old MODE_WORLD_READABLE + xposedsharedprefs mechanism
+ * (New XSharedPreferences) is deprecated by LSPosed and is gone from
+ * this build, so nothing here needs to be world-readable anymore.
  *
  * No preset app configs: assets/matrix.json is now empty ({}) and
  * loadAll() does NOT import anything on first launch. After install
@@ -26,65 +29,9 @@ public class ConfigStore {
     public static final String PREFS_NAME = "matrix_prefs";
     public static final String KEY_JSON = "matrix_json";
 
-    /** True once MODE_WORLD_READABLE has been observed to work. */
-    private static Boolean sharedMode = null;
-    private static boolean migrated = false;
-
-    /**
-     * The preferences file, LSPosed-style.
-     *
-     * Per the LSPosed wiki ("New XSharedPreferences", API 93+): the
-     * framework hooks ContextImpl so that getSharedPreferences() in
-     * MODE_WORLD_READABLE returns a world-readable file in a
-     * daemon-managed location, which XSharedPreferences in a target
-     * app can read. MODE_PRIVATE (what we used before) is NEVER
-     * shared — that was the bug: the module in TikTok's process could
-     * not read it, on Android 17 or any other version.
-     *
-     * If the hook is not active (LSPosed off), MODE_WORLD_READABLE
-     * throws SecurityException on stock Android, so fall back to
-     * MODE_PRIVATE instead of crashing.
-     */
+    /** The preferences file: plain MODE_PRIVATE. */
     public static synchronized SharedPreferences prefs(Context context) {
-        SharedPreferences sp;
-        try {
-            sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE);
-            sharedMode = Boolean.TRUE;
-        } catch (Exception e) {
-            sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            sharedMode = Boolean.FALSE;
-        }
-        migrateIfNeeded(context, sp);
-        return sp;
-    }
-
-    /** True if the shared (world-readable) mode is in effect. */
-    public static boolean isSharedMode() {
-        return sharedMode != null && sharedMode;
-    }
-
-    /** One-time: copy entries saved earlier in the MODE_PRIVATE file
-     * into the shared file, so existing configs are not lost. */
-    private static void migrateIfNeeded(Context context, SharedPreferences target) {
-        if (migrated) return;
-        migrated = true;
-        try {
-            if (target.getAll().isEmpty()) {
-                SharedPreferences old = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                if (!old.getAll().isEmpty()) {
-                    SharedPreferences.Editor ed = target.edit();
-                    for (Map.Entry<String, ?> e : old.getAll().entrySet()) {
-                        Object v = e.getValue();
-                        if (v instanceof String) ed.putString(e.getKey(), (String) v);
-                        else if (v instanceof Boolean) ed.putBoolean(e.getKey(), (Boolean) v);
-                        else if (v instanceof Integer) ed.putInt(e.getKey(), (Integer) v);
-                        else if (v instanceof Long) ed.putLong(e.getKey(), (Long) v);
-                        else if (v instanceof Float) ed.putFloat(e.getKey(), (Float) v);
-                    }
-                    ed.commit();
-                }
-            }
-        } catch (Exception ignored) {}
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     public static Map<String, MatrixConfig> loadAll(Context context) {
@@ -112,34 +59,14 @@ public class ConfigStore {
                 root.put(e.getKey(), e.getValue().toJson());
             }
             String json = root.toString();
-            // commit() (sync) so the file exists before we chmod it below.
             prefs(context)
                     .edit()
                     .putString(KEY_JSON, json)
                     .commit();
-            makeWorldReadable(context);
             // Mirror into the LSPosed daemon store (Remote Preferences):
-            // the migrated module reads the matrix from there. Best
-            // effort — a no-op until the service is connected.
+            // the module reads the matrix from there. Best effort —
+            // a no-op until the service is connected.
             RemoteStore.putMatrix(context, json);
-        } catch (Exception ignored) {}
-    }
-
-    /**
-     * Best-effort: make the prefs file world-readable so the old
-     * XSharedPreferences path can work on devices where it is allowed.
-     * On newer Android SELinux usually still blocks it; the
-     * ContentProvider is the reliable channel. Failures are ignored.
-     */
-    public static void makeWorldReadable(Context context) {
-        try {
-            java.io.File prefsFile = new java.io.File(
-                    context.getFilesDir().getParent() + "/shared_prefs/" + PREFS_NAME + ".xml");
-            prefsFile.setReadable(true, false);
-            java.io.File sharedPrefsDir = prefsFile.getParentFile();
-            if (sharedPrefsDir != null) sharedPrefsDir.setExecutable(true, false);
-            java.io.File dataDir = context.getFilesDir().getParentFile();
-            if (dataDir != null) dataDir.setExecutable(true, false);
         } catch (Exception ignored) {}
     }
 

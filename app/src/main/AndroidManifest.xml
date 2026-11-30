@@ -19,29 +19,16 @@
     <application
         android:name=".App"
         android:label="AppsMatrix"
+        android:description="Per-app environment spoofing"
         android:icon="@android:drawable/ic_menu_compass"
         android:forceQueryable="true">
 
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="Per-app environment spoofing" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="93" />
-        <!-- Explicitly enable LSPosed's new XSharedPreferences
-             (also enabled by xposedminversion >= 93). -->
-        <meta-data
-            android:name="xposedsharedprefs"
-            android:value="true" />
-        <!-- NOTE: no xposedscope on purpose. The original project declared
-             xposedscope=["android"], which in LSPosed is a whitelist:
-             the module could only load into the system_server process
-             and NEVER into TikTok or any target app, so no config could
-             ever take effect. Without this meta-data LSPosed lets the
-             user tick any installed app as the scope. -->
+        <!-- Modern LibXposed module: identification comes from
+             META-INF/xposed/module.prop + java_init.list, NOT from
+             <meta-data> tags. The legacy xposedmodule /
+             xposedminversion / xposedsharedprefs tags are gone on
+             purpose: xposedsharedprefs is exactly what LSPosed 2.2.0
+             flags as "deprecated, will be removed". -->
 
         <!-- Cross-process config channel: the module runs in the target
              app's process and reads the saved matrix through this

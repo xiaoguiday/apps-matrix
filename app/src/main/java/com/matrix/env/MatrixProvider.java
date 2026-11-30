@@ -9,22 +9,21 @@ import android.net.Uri;
 import android.os.Bundle;
 
 /**
- * Cross-process config channel.
+ * Cross-process config channel (fallback + load reporting).
  *
- * The Xposed module runs inside the TARGET app's process (e.g. TikTok),
+ * The module runs inside the TARGET app's process (e.g. TikTok),
  * under a different UID from this app. The primary channel is now
- * LSPosed's own XSharedPreferences mechanism (see ConfigStore: the app
- * saves in MODE_WORLD_READABLE so the framework redirects the file to a
- * daemon-managed location the module can read). This provider is a
- * second attempt: it serves the same matrix over Binder. Note it can
- * fail when the target app cannot see this app (Android 11+ package
- * visibility), in which case the module falls through to
- * XSharedPreferences and then to the (empty) assets/matrix.json.
+ * Remote Preferences (LSPosed daemon store, see RemoteStore). This
+ * provider is the second attempt: it serves the same matrix over
+ * Binder. Note it can fail when the target app cannot see this app
+ * (Android 11+ package visibility), in which case the module falls
+ * through to the (empty) assets/matrix.json.
  *
  * This provider runs in THIS app's process and serves the matrix over
  * Binder (ContentResolver.call), which works across UIDs. It is
  * exported with no permission because it only exposes the user's own
- * spoofing config, not private data.
+ * spoofing config, not private data. It also receives the module's
+ * load reports (reportLoaded) for the home-screen status.
  */
 public class MatrixProvider extends ContentProvider {
     public static final String AUTHORITY = "com.matrix.env.provider";
